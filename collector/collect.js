@@ -5,12 +5,13 @@
      window.__olx.progress — що зараз робить
      window.__olx.items    — знайдені оголошення, що підходять під правила брендів
      window.__olx.gone     — id оголошень з трекера, які вже зняті з OLX (сторінка не відкривається)
-   Забрати результат: JSON.stringify({items:window.__olx.items,gone:window.__olx.gone}).
+     window.__olx.fresh    — лише ті знайдені, яких ще немає в трекері (невеликий список)
+   Забрати результат: JSON.stringify({items:window.__olx.fresh,gone:window.__olx.gone}).
    Далі: python3 collector/merge.py <файл з цим JSON> — додасть нові оголошення в items.json і позначить зняті. */
 (function(){
   const DAYS=30;          /* беремо оголошення, створені за останні 30 днів */
   const PAGES=2,LIMIT=50; /* до 100 оголошень на кожен пошуковий запит */
-  const st=window.__olx={done:false,progress:"старт",items:[],gone:[],errors:[],queries:0};
+  const st=window.__olx={done:false,progress:"старт",items:[],fresh:[],gone:[],errors:[],queries:0};
   const TRACKER="https://gangbas01.github.io/olx-tracker/items.json";
   const since=Date.now()-DAYS*864e5,seen=new Set();
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -56,6 +57,7 @@
     /* Перевірка, чи оголошення з трекера ще висять на OLX (лише заголовки сторінок, без завантаження). */
     try{
       const old=await (await fetch(TRACKER+"?"+Date.now())).json();
+      const have=new Set(old.map(i=>i.id));st.fresh=st.items.filter(i=>!have.has(i.id));
       const todo=old.filter(i=>!i.gone&&i.url);let k=0;
       const worker=async()=>{while(k<todo.length){const it=todo[k++];st.progress="перевірка "+k+"/"+todo.length;
         try{const r=await fetch(it.url,{method:"HEAD",redirect:"follow"});
