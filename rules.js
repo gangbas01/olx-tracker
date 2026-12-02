@@ -25,39 +25,47 @@ const KW={
            "шкарпет*","носк*","socks","шорт*","shorts","кепк*","бейсболк*","cap","сорочк*","shirt*","спідниц*","сукн*","dress","легінс*","лосин*","leggings","білизн*","белье","анорак*","вітрівк*","вітровк*","ветровк*","пухов*","парк*"],
  /* взуття й спорядження — не беремо для брендів одягу */
  shoes:["кросівк*","кроссовк*","черевик*","ботинк*","кеди","взутт*","обув*","shoes","sneaker*","boots","чоботи"],
+ jacketOnly:["куртк*","jacket*","анорак*","вітрівк*","вітровк*","ветровк*","парк*","пуховик*","softshell*","софтшел*"],
+ /* відсікаємо в усіх брендів */
+ hats:["шапк*","beanie*","балаклав*"],
+ kids:["дитяч*","детск*","дітей","детей","дитин*","ребен*","kids","kid","junior","юніор*","юниор*","хлопчик*","дівчинк*","мальчик*","девочк*"],
+ /* ознаки копій Arc'teryx */
+ fake:["нова","новий","нові","новая","новый","новые","new","з бірк*","з бирк*","с бирк*","бірк*","бирк*","без передплат*","без предоплат*","акці*","акци*","копі*","копи*","люкс","lux","1:1","premium","преміум","премиум","replica","репліка","реплика",
+       "mini logo","міні лого","мини лого","нейлон*","nylon","1оо%","водовідштовх*","водоотталк*","спортивн*","карго","cargo","джогер*","jogger*","бомбер*","в продажі","в наличии","в наявності"],
  gear:["лопат*","shovel*","airbag*","лавин*","avalanche","бiпер*","біпер*","бипер*","щуп*","probe*","трекінгов* палиц*","палиц*","намет*","палатк*"]
 };
 /* Варіант товару: {n: назва, kw: групи слів (у назві має бути хоч одне слово з КОЖНОЇ групи), max: стеля ціни ₴}.
    Перевіряється перший варіант, під який підходять слова; ціна має бути не вище його max.
    v — як бренд пишуть у назві (латиниця + кирилиця). not — слова, з якими оголошення не беремо. */
 const NO_GEAR=KW.shoes.concat(KW.gear);
+const ALWAYS_NOT=KW.hats.concat(KW.kids); /* шапки і дитяче — ні в якому бренді */
 const BRANDS=[
- {id:"haglofs",name:"Haglöfs",v:["Haglöfs","Haglofs","Hagloefs","Haglof","Хаглофс","Хагльофс","Хаглёфс","Хаглефс"],not:KW.shoes,
+ {id:"haglofs",name:"Haglöfs",v:["Haglöfs","Haglofs","Hagloefs","Haglof","Хаглофс","Хагльофс","Хаглёфс","Хаглефс"],not:NO_GEAR,
   want:[{n:"мікропуховики",kw:[KW.microdown],max:1500}]},
  {id:"ortovox",name:"Ortovox",v:["Ortovox","Orto vox","Ортовокс","Ортовох"],not:NO_GEAR,
   want:[{n:"одяг",kw:[KW.clothing],max:2000}]},
  {id:"margiela",name:"Maison Margiela",v:["Maison Margiela","Margiela","MM6","Мейсон Маржела","Мейсон Марджела","Мезон Маржела","Маржела","Марджела"],
   want:[{n:"Replica, Gats",kw:[["replica","реплік*","реплик*","gats","gat","гатс","гац","ґатс"]],max:2200}]},
- {id:"fredperry",name:"Fred Perry",v:["Fred Perry","Fredperry","Фред Перрі","Фред Перри","Фред Пері","Фред Пери"],
+ {id:"fredperry",name:"Fred Perry",v:["Fred Perry","Fredperry","Фред Перрі","Фред Перри","Фред Пері","Фред Пери"],not:NO_GEAR,
   want:[{n:"олімпійки з лампасами",kw:[KW.track,KW.tape],max:1200},{n:"базові футболки",kw:[KW.tee],max:500}]},
  {id:"prada",name:"Prada",v:["Prada","Прада"],
   want:[{n:"чоловічі нейлонові сумки",kw:[KW.bag,KW.nylon,KW.men],max:5000},{n:"кросівки America's Cup",kw:[KW.cup],max:2000}]},
  {id:"rab",name:"Rab",v:["Rab","Рэб","Реб","Раб"],not:NO_GEAR,
   want:[{n:"куртки, штани, outdoor",kw:[KW.outdoor],max:1500}]},
- {id:"patagonia",name:"Patagonia",v:["Patagonia","Патагонія","Патагония"],
+ {id:"patagonia",name:"Patagonia",v:["Patagonia","Патагонія","Патагония"],not:NO_GEAR,
   want:[{n:"мікропуховики",kw:[KW.microdown.concat(["nano*"])],max:1500}]},
  {id:"peak",name:"Peak Performance",v:["Peak Performance","Peakperformance","Пік Перформанс","Пик Перформанс","Пік Перфоманс","Пик Перфоманс"],not:NO_GEAR,
   want:[{n:"мікропуховики",kw:[KW.microdown],max:2000},{n:"гірськолижні куртки",kw:[KW.jacket.concat(KW.ski)],max:2000}]},
- {id:"icebreaker",name:"Icebreaker",v:["Icebreaker","Ice breaker","Айсбрейкер","Айсбрекер"],
+ {id:"icebreaker",name:"Icebreaker",v:["Icebreaker","Ice breaker","Айсбрейкер","Айсбрекер"],not:NO_GEAR,
   want:[{n:"чоловічі футболки",kw:[KW.men,KW.tee],max:400},{n:"чоловіча термобілизна",kw:[KW.men,KW.thermo],max:700},
         {n:"чоловічі кофти",kw:[KW.men,KW.kofta],max:1000},{n:"чоловічі куртки, штани",kw:[KW.men,KW.jacket.concat(KW.pants)],max:1500}]},
- {id:"stone",name:"Stone Island",v:["Stone Island","Stoneisland","Стон Айленд","Стоун Айленд","Стон Айланд","Стоун Айланд"],
+ {id:"stone",name:"Stone Island",v:["Stone Island","Stoneisland","Стон Айленд","Стоун Айленд","Стон Айланд","Стоун Айланд"],not:NO_GEAR,
   want:[{n:"светри",kw:[KW.sweater],max:2000}]},
- {id:"dale",name:"Dale of Norway",v:["Dale of Norway","Dale","Дейл оф Норвей","Дейл"],
+ {id:"dale",name:"Dale of Norway",v:["Dale of Norway","Dale","Дейл оф Норвей","Дейл"],not:NO_GEAR,
   want:[{n:"светри, кофти",kw:[KW.kofta],max:1500}]},
- {id:"barbour",name:"Barbour",v:["Barbour","Барбур","Барбор"],
+ {id:"barbour",name:"Barbour",v:["Barbour","Барбур","Барбор"],not:NO_GEAR,
   want:[{n:"вовняні речі",kw:[KW.wool],max:1000}]},
- {id:"arcteryx",name:"Arc'teryx",v:["Arc'teryx","Arcteryx","Arc teryx","Arc’teryx","Артерикс","Артерікс","Арктерикс","Арктерікс"],not:NO_GEAR,
+ {id:"arcteryx",name:"Arc'teryx",v:["Arc'teryx","Arcteryx","Arc teryx","Arc’teryx","Артерикс","Артерікс","Арктерикс","Арктерікс"],not:NO_GEAR.concat(KW.fake),manySizesFake:true,
   want:[{n:"куртки, штани",kw:[KW.jacket.concat(KW.pants,KW.ski)],max:3000}]},
  {id:"balenciaga",name:"Balenciaga",v:["Balenciaga","Баленсіага","Баленсиага"],
   want:[{n:"кросівки Arena",kw:[["arena","арена"]],max:2500}]},
@@ -67,11 +75,17 @@ const BRANDS=[
   want:[{n:"куртки, outdoor",kw:[KW.outdoor],max:1500}]},
  {id:"norrona",name:"Norrøna",v:["Norrøna","Norrona","Норрона","Норона"],not:NO_GEAR,
   want:[{n:"куртки, outdoor",kw:[KW.outdoor],max:1500}]},
- {id:"ralph",name:"Ralph Lauren",v:["Polo Ralph Lauren","Ralph Lauren","Ральф Лорен","Ральф Лаурен","Поло Ральф Лорен"],
+ {id:"ralph",name:"Ralph Lauren",v:["Polo Ralph Lauren","Ralph Lauren","Ральф Лорен","Ральф Лаурен","Поло Ральф Лорен"],not:NO_GEAR,
   want:[{n:"харрінгтони",kw:[KW.harrington],max:3000},{n:"вовняні светри",kw:[KW.sweater,KW.wool],max:1000}]},
- {id:"ysl",name:"Saint Laurent",v:["Saint Laurent","Yves Saint Laurent","YSL","Сен Лоран","Сен-Лоран","Сан Лоран","Ів Сен Лоран"],
+ {id:"ysl",name:"Saint Laurent",v:["Saint Laurent","Yves Saint Laurent","YSL","Сен Лоран","Сен-Лоран","Сан Лоран","Ів Сен Лоран"],not:NO_GEAR,
   want:[{n:"харрінгтони",kw:[KW.harrington],max:4000},{n:"кофти",kw:[KW.kofta],max:1500}]},
- {id:"levis",name:"Levi's",v:["Levi's","Levis","Levi’s","Levi","Левіс","Левис","Левайс","Лівайс","Ливайс"],
+ {id:"montbell",name:"Montbell",v:["Montbell","Mont-bell","Mont bell","Монбел","Монбелл","Монтбел","Монт Бел"],not:NO_GEAR,
+  want:[{n:"пуховики, мікропуховики, лижні штани, outdoor",kw:[KW.outdoor.concat(KW.ski)],max:2000}]},
+ {id:"dynafit",name:"Dynafit",v:["Dynafit","Dyna fit","Динафіт","Динафит","Дінафіт"],not:NO_GEAR,
+  want:[{n:"куртки",kw:[KW.jacketOnly],max:1000},{n:"термобілизна, штани, outdoor",kw:[KW.outdoor.concat(KW.thermo,KW.ski)],max:500}]},
+ {id:"salewa",name:"Salewa",v:["Salewa","Салева","Салєва","Салэва"],not:NO_GEAR,
+  want:[{n:"куртки",kw:[KW.jacketOnly],max:1000},{n:"термобілизна, штани, outdoor",kw:[KW.outdoor.concat(KW.thermo,KW.ski)],max:500}]},
+ {id:"levis",name:"Levi's",v:["Levi's","Levis","Levi’s","Levi","Левіс","Левис","Левайс","Лівайс","Ливайс"],not:NO_GEAR,
   want:[{n:"модель 512",kw:[["512"]],max:800}]}];
 BRANDS.forEach(b=>b.note=b.want.map(w=>w.n+" до "+w.max+" ₴").join("; "));
 const norm=s=>String(s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/ё/g,"е");
@@ -79,10 +93,15 @@ const esc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
 const nq=s=>norm(s).replace(/[’`ʼ]/g,"'");
 const wre=v=>{const st=v.endsWith("*"),w=nq(st?v.slice(0,-1):v);
   return new RegExp("(^|[^a-zа-яіїєґ0-9'])"+esc(w)+(st?"":"(?=$|[^a-zа-яіїєґ0-9])"))};
-BRANDS.forEach(b=>{b.re=b.v.map(wre);b.want.forEach(w=>w.re=w.kw.map(gr=>gr.map(wre)));b.notRe=(b.not||[]).map(wre)});
+BRANDS.forEach(b=>{b.re=b.v.map(wre);b.want.forEach(w=>w.re=w.kw.map(gr=>gr.map(wre)));b.notRe=(b.not||[]).concat(ALWAYS_NOT).map(wre)});
 /* Варіант товару, під який підходить назва (перший, що збігся), або null. */
 function variantOf(it){const b=BRANDS.find(x=>x.id===brandOf(it));if(!b)return null;const t=nq(it.title);
-  if(b.notRe.some(r=>r.test(t)))return null;return b.want.find(w=>w.re.every(gr=>gr.some(r=>r.test(t))))||null}
+  if(b.notRe.some(r=>r.test(t)))return null;
+  /* магазини копій перелічують у назві одразу 3+ розміри */
+  if(b.manySizesFake&&(sizesOf(it.title).filter(x=>/^X*[SML]$|^XXX+L$/.test(x)).length>=3||SIZE_RANGE.test(it.title.toUpperCase().replace(/Х/g,"X").replace(/М/g,"M").replace(/С/g,"S").replace(/Л/g,"L"))))return null;
+  return b.want.find(w=>w.re.every(gr=>gr.some(r=>r.test(t))))||null}
+/* Діапазон розмірів у назві: «XS-XXL», «M-XXL», «XS/XXL» — ознака магазину копій. */
+const SIZE_RANGE=/(?<![A-Z0-9])(XXS|XS|S|M|L|XL|XXL|[2-5]XL)\s*[-–—\/]\s*(XS|S|M|L|XL|XXL|XXXL|[2-5]XL)(?![A-Z0-9])/;
 /* Розміри, які не беремо, якщо в оголошенні лише один буквений розмір. Якщо на вибір кілька — залишаємо. */
 const BAD_SIZES=["XXS","XS","XXL","XXXL","XXXXL","XXXXXL"];
 function badSize(it){const l=(it.sizes||sizesOf((it.size||"")+" "+it.title)).filter(x=>/^X*[SML]$|^XXX+L$/.test(x));
