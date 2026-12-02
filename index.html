@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>OLX → Vinted</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{
+  --bg:var(--tg-theme-bg-color,#f3f5f4); --surface:var(--tg-theme-secondary-bg-color,#ffffff);
+  --fg:var(--tg-theme-text-color,#14211d); --muted:var(--tg-theme-hint-color,#5d6b66);
+  --line:rgba(127,127,127,.25); --accent:var(--tg-theme-button-color,#0f7a63); --accent-fg:var(--tg-theme-button-text-color,#fff);
+  --st-new:#8a958f; --st-wait:#d79b12; --st-reply:#2f6fe0; --st-yes:#1f9d55; --st-no:#d1453b;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{padding:12px 14px 90px;max-width:900px;margin:0 auto}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px}
+.chip{flex:none;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:999px;padding:6px 11px;font:600 13px inherit;display:flex;gap:6px;align-items:center}
+.chip[aria-pressed="true"]{background:var(--fg);color:var(--bg)}
+.chip i{width:8px;height:8px;border-radius:50%}
+.chip b{font-weight:500;opacity:.7}
+details{background:var(--surface);border-radius:12px;margin-bottom:12px}
+summary{padding:11px 13px;font-weight:700;cursor:pointer}
+.fgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 13px 13px}
+.fgrid .wide{grid-column:1/-1}
+label{display:flex;flex-direction:column;gap:3px;font-size:12px;font-weight:700;color:var(--muted)}
+input,select{font:15px inherit;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg);width:100%;min-width:0}
+.pr{display:flex;gap:6px}
+.variants{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:5px;font-size:12px;color:var(--muted);align-items:center}
+.variants span{border:1px dashed var(--accent);border-radius:6px;padding:2px 7px;color:var(--fg)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.card{background:var(--surface);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;border-top:4px solid var(--c)}
+.card[data-s="reply"]{box-shadow:0 0 0 2px var(--st-reply)}
+.card[data-s="no"],.card[data-s="photo_no"]{opacity:.6}
+.ph{aspect-ratio:3/4;background:var(--line);position:relative;display:grid;place-items:center;color:var(--muted);font-size:34px;font-weight:800}
+.ph img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.pill{position:absolute;left:6px;top:6px;font-size:11px;font-weight:700;padding:3px 7px;border-radius:999px;background:var(--c);color:#fff}
+.b{padding:8px 10px 10px;display:flex;flex-direction:column;gap:5px;flex:1}
+.t{font-size:13px;font-weight:600;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.price{font-weight:800;font-size:16px}
+.tags{font-size:11px;color:var(--muted)}
+.act{display:flex;gap:5px;margin-top:auto}
+.btn{flex:1;border:0;border-radius:8px;padding:8px 6px;font:700 13px inherit;background:var(--accent);color:var(--accent-fg);cursor:pointer}
+.btn.g{background:transparent;color:var(--fg);border:1px solid var(--line)}
+.btn.y{background:var(--st-yes);color:#fff}.btn.n{background:var(--st-no);color:#fff}
+a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
+.empty{grid-column:1/-1;text-align:center;color:var(--muted);padding:30px}
+.queue{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center}
+.queue[hidden]{display:none}
+.queue span{flex:1;font-size:13px;font-weight:600}
+.toast{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:8px 14px;border-radius:999px;font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="chips" id="chips"></div>
+  <details id="filters">
+    <summary>Фільтри <span id="fcount" style="color:var(--accent);font-weight:600"></span></summary>
+    <div class="fgrid">
+      <label class="wide">Пошук<input id="q" type="search" placeholder="пуховик, Хаглофс, gore-tex"></label>
+      <label>Бренд<select id="f-brand"></select></label>
+      <label>Категорія<select id="f-cat"></select></label>
+      <label>Стать<select id="f-gender"></select></label>
+      <label>Розмір<select id="f-size"></select></label>
+      <label class="wide">Ціна, ₴<span class="pr"><input id="pmin" type="number" inputmode="numeric" placeholder="від"><input id="pmax" type="number" inputmode="numeric" placeholder="до"></span></label>
+      <div class="variants" id="variants" hidden></div>
+      <button class="btn g wide" id="reset" type="button">Скинути фільтри</button>
+    </div>
+  </details>
+  <div class="grid" id="grid"><div class="empty">Завантаження…</div></div>
+</div>
+<div class="queue" id="queue" hidden>
+  <span id="qtext"></span>
+  <button class="btn" id="copyQ" type="button" style="flex:none">Скопіювати чергу</button>
+  <button class="btn g" id="markSent" type="button" style="flex:none">Надіслано</button>
+</div>
+
+<script>
+const tg=window.Telegram&&Telegram.WebApp; if(tg){tg.ready();tg.expand()}
+const MSG1="Добрий день! Чи є ще в наявності?";
+const MSG2="Супер, беру. Можна я використаю ваші фото в оголошенні?";
+const BRANDS=[
+ {id:"haglofs",name:"Haglöfs",v:["Haglöfs","Haglofs","Hagloefs","Haglof","Хаглофс","Хагльофс","Хаглёфс","Хаглефс"]},
+ {id:"rab",name:"Rab",v:["Rab","Рэб","Реб","Раб"]},
+ {id:"ortovox",name:"Ortovox",v:["Ortovox","Orto vox","Ортовокс","Ортовох"]}];
+const CATS=[
+ {id:"jacket",name:"Куртки",kw:["куртк","пухов","вітрівк","вітровк","ветровк","парк","jacket","анорак"]},
+ {id:"jeans",name:"Джинси / штани",kw:["джинс","jeans","штани","штаны","брюк","pants"]},
+ {id:"tshirt",name:"Футболки",kw:["футболк","t-shirt","майк","лонгслів"]},
+ {id:"sweater",name:"Кофти",kw:["кофт","худі","hoodie","світшот","фліс","fleece","светр"]},
+ {id:"shoes",name:"Взуття",kw:["кросівк","черевик","ботинк","кеди","взутт","shoes","boots"]}];
+const GENDERS=[{id:"m",name:"Чоловіче",kw:["чолов","мужск"," men"]},{id:"w",name:"Жіноче",kw:["жіноч","женск","women"]}];
+const SIZES={"Одяг":["XS","S","M","L","XL","XXL"],"Джинси (W)":["W26","W27","W28","W29","W30","W31","W32","W33","W34","W36","W38"],"Взуття":["36","37","38","39","40","41","42","43","44","45","46"]};
+const ST={new:["Новий","var(--st-new)"],q1:["Запит у черзі","var(--st-wait)"],wait:["Чекаємо відповідь","var(--st-wait)"],
+ reply:["Відповів","var(--st-reply)"],q2:["Фото: в черзі","var(--st-wait)"],ask2:["Спитали про фото","var(--st-wait)"],
+ photo_ok:["Фото можна ✓","var(--st-yes)"],photo_no:["Фото не можна","var(--st-no)"],no:["Немає","var(--st-no)"]};
+const FILT=[["all","Усі",null],["new","Нові","var(--st-new)"],["wait","Чекаємо","var(--st-wait)"],["photo_ok","Фото можна","var(--st-yes)"],["no","Немає","var(--st-no)"]];
+const GROUP={new:"new",q1:"wait",wait:"wait",q2:"wait",ask2:"wait",reply:"wait",photo_ok:"photo_ok",photo_no:"no",no:"no"};
+
+const norm=s=>String(s||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/ё/g,"е");
+const esc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+const wre=v=>new RegExp("(^|[^a-zа-яіїєґ0-9])"+esc(norm(v))+"(?=$|[^a-zа-яіїєґ0-9])");
+BRANDS.forEach(b=>b.re=b.v.map(wre));
+const brandOf=it=>it.brand||(BRANDS.find(b=>b.re.some(r=>r.test(norm(it.title))))||{}).id||"";
+const catOf=it=>it.category||(CATS.find(c=>c.kw.some(k=>norm(it.title).includes(norm(k))))||{}).id||"";
+const genOf=it=>it.gender||(GENDERS.find(g=>g.kw.some(k=>norm(" "+it.title).includes(norm(k))))||{}).id||"";
+
+/* Statuses live in Telegram CloudStorage (same on phone and computer); localStorage outside Telegram. */
+const store={
+  cloud:!!(tg&&tg.CloudStorage&&tg.isVersionAtLeast&&tg.isVersionAtLeast("6.9")),
+  getAll(keys){return new Promise(r=>{
+    if(!this.cloud){const o={};keys.forEach(k=>{try{o[k]=localStorage.getItem(k)||""}catch(e){}});return r(o)}
+    const o={},chunks=[];for(let i=0;i<keys.length;i+=100)chunks.push(keys.slice(i,i+100));
+    let left=chunks.length;if(!left)return r(o);
+    chunks.forEach(c=>tg.CloudStorage.getItems(c,(e,v)=>{if(v)Object.assign(o,v);if(!--left)r(o)}));
+  })},
+  set(k,v){if(this.cloud)tg.CloudStorage.setItem(k,v);else try{localStorage.setItem(k,v)}catch(e){}}
+};
+
+let items=[],sf="all";const F={q:"",brand:"",cat:"",gender:"",size:"",pmin:"",pmax:""};
+const $=id=>document.getElementById(id);
+const h=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+function fill(sel,any,opts,groups){sel.replaceChildren(new Option(any,""));
+  if(groups)for(const[g,l]of Object.entries(groups)){const og=document.createElement("optgroup");og.label=g;l.forEach(v=>og.append(new Option(v,v)));sel.append(og)}
+  else opts.forEach(o=>sel.append(new Option(o.name,o.id)))}
+fill($("f-brand"),"Усі",BRANDS);fill($("f-cat"),"Усі",CATS);fill($("f-gender"),"Будь-яка",GENDERS);fill($("f-size"),"Будь-який",null,SIZES);
+const fm={q:"q",brand:"f-brand",cat:"f-cat",gender:"f-gender",size:"f-size",pmin:"pmin",pmax:"pmax"};
+for(const[k,id]of Object.entries(fm))$(id).addEventListener("input",()=>{F[k]=$(id).value;render()});
+$("reset").onclick=()=>{for(const[k,id]of Object.entries(fm)){F[k]="";$(id).value=""}render()};
+
+function pass(it){
+  if(F.q){const q=norm(F.q);const b=BRANDS.find(b=>b.v.some(v=>norm(v)===q));if(b?brandOf(it)!==b.id:!norm(it.title).includes(q))return false}
+  if(F.brand&&brandOf(it)!==F.brand)return false;
+  if(F.cat&&catOf(it)!==F.cat)return false;
+  if(F.gender&&genOf(it)!==F.gender)return false;
+  if(F.size&&String(it.size||"").toUpperCase()!==F.size)return false;
+  const p=+it.price||0;if(F.pmin!==""&&p<+F.pmin)return false;if(F.pmax!==""&&p>+F.pmax)return false;
+  return true}
+function setS(it,s){it.status=s;store.set("s_"+it.id,s);if(tg&&tg.HapticFeedback)tg.HapticFeedback.selectionChanged();render()}
+function toast(t){const e=h("div","toast",t);document.body.append(e);setTimeout(()=>e.remove(),1600)}
+
+function card(it){
+  const s=it.status||"new",[lbl,c]=ST[s]||ST.new;
+  const el=h("div","card");el.dataset.s=s;el.style.setProperty("--c",c);
+  const ph=h("div","ph",(it.title||"?").charAt(0).toUpperCase());
+  if(it.photo){const im=new Image();im.loading="lazy";im.referrerPolicy="no-referrer";im.alt="";im.src=it.photo;im.onerror=()=>im.remove();ph.append(im)}
+  const p=h("span","pill",lbl);ph.append(p);el.append(ph);
+  const b=h("div","b");
+  b.append(h("div","price",it.price?it.price.toLocaleString("uk-UA")+" ₴":"—"),h("div","t",it.title));
+  const br=BRANDS.find(x=>x.id===brandOf(it)),ct=CATS.find(x=>x.id===catOf(it)),gd=GENDERS.find(x=>x.id===genOf(it));
+  const tg_=[br&&br.name,ct&&ct.name,gd&&gd.name,it.size].filter(Boolean).join(" · ");if(tg_)b.append(h("div","tags",tg_));
+  const a=h("a","lnk","Відкрити на OLX ↗");a.href=it.url;a.onclick=e=>{if(tg){e.preventDefault();tg.openLink(it.url)}};a.target="_blank";a.rel="noopener";b.append(a);
+  const act=h("div","act");const btn=(t,cl,fn)=>{const x=h("button","btn "+cl,t);x.type="button";x.onclick=fn;act.append(x)};
+  if(s==="new")btn("Написати","",()=>setS(it,"q1"));
+  if(s==="q1")btn("Скасувати","g",()=>setS(it,"new"));
+  if(s==="wait"||s==="reply"){btn("Так, є","y",()=>setS(it,"q2"));btn("Ні","n",()=>setS(it,"no"))}
+  if(s==="q2")btn("Скасувати","g",()=>setS(it,"wait"));
+  if(s==="ask2"){btn("Можна","y",()=>setS(it,"photo_ok"));btn("Ні","n",()=>setS(it,"photo_no"))}
+  if(s==="no"||s==="photo_no"||s==="photo_ok")btn("↺","g",()=>setS(it,"new"));
+  if(act.children.length)b.append(act);
+  el.append(b);return el}
+
+function render(){
+  const base=items.filter(pass);
+  const ch=$("chips");ch.replaceChildren();
+  for(const[k,t,c]of FILT){const n=k==="all"?base.length:base.filter(i=>GROUP[i.status||"new"]===k).length;
+    const x=h("button","chip");x.type="button";x.setAttribute("aria-pressed",String(sf===k));
+    if(c){const d=h("i");d.style.background=c;x.append(d)}x.append(t," ",h("b",null,String(n)));x.onclick=()=>{sf=k;render()};ch.append(x)}
+  const bsel=BRANDS.find(b=>b.id===F.brand),vb=$("variants");vb.hidden=!bsel;vb.replaceChildren();
+  if(bsel){vb.append("Шукати на OLX:");bsel.v.forEach(v=>vb.append(h("span",null,v)))}
+  const act=Object.values(F).filter(v=>v!=="").length;$("fcount").textContent=act?"· "+act:"";
+  const list=base.filter(i=>sf==="all"||GROUP[i.status||"new"]===sf);
+  const g=$("grid");g.replaceChildren();
+  if(!list.length)g.append(h("div","empty","Нічого не знайдено."));else list.forEach(it=>g.append(card(it)));
+  const q1=items.filter(i=>i.status==="q1"),q2=items.filter(i=>i.status==="q2");
+  $("queue").hidden=!(q1.length||q2.length);
+  $("qtext").textContent="У черзі: "+(q1.length+q2.length);
+}
+function queueText(){
+  const q1=items.filter(i=>i.status==="q1"),q2=items.filter(i=>i.status==="q2");let t="";
+  if(q1.length)t+="Надішли «"+MSG1+"»:\n"+q1.map(i=>i.url).join("\n")+"\n\n";
+  if(q2.length)t+="Надішли «"+MSG2+"»:\n"+q2.map(i=>i.url).join("\n");
+  return t.trim()}
+$("copyQ").onclick=()=>{const t=queueText();
+  const ok=()=>toast("Скопійовано. Вставте в чат з Claude");
+  try{navigator.clipboard.writeText(t).then(ok,()=>fallback(t))}catch(e){fallback(t)}};
+function fallback(t){const ta=document.createElement("textarea");ta.value=t;document.body.append(ta);ta.select();try{document.execCommand("copy");toast("Скопійовано")}catch(e){}ta.remove()}
+$("markSent").onclick=()=>{items.forEach(i=>{if(i.status==="q1")setS(i,"wait");else if(i.status==="q2")setS(i,"ask2")});toast("Позначено як надіслані")};
+
+fetch("items.json?"+Date.now()).then(r=>r.json()).then(async d=>{
+  items=d;const st=await store.getAll(d.map(i=>"s_"+i.id));
+  items.forEach(i=>{i.status=st["s_"+i.id]||"new"});render();
+}).catch(()=>{$("grid").replaceChildren(h("div","empty","Не вдалося завантажити список оголошень."))});
+</script>
+</body>
+</html>
