@@ -39,9 +39,9 @@
             const brand=brandByTitle(title)||brandFromParam(o);
             if(brand!==b.id)continue; /* лише бренд, який шукали */
             const it={id,title,price:+param(o,"price")||0,url:String(o.url).replace("/d/obyavlenie/","/d/uk/obyavlenie/"),brand};
-            if(!fits(it))continue;
             const sz=String(param(o,"size")||"");if(sz)it.size=sz;
             const sizes=sizesOf(sz+" "+title);if(sizes.length)it.sizes=sizes;
+            if(!fits(it))continue; /* бренд, товар, стеля ціни, розмір */
             const ph=o.photos&&o.photos[0]&&o.photos[0].link;if(ph)it.photo=ph.replace(":443","").replace("{width}x{height}","600x800");
             if(o.location&&o.location.city)it.city=o.location.city.name;
             if(o.created_time)it.created=o.created_time.slice(0,10);
