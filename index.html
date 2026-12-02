@@ -79,7 +79,6 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
 </div>
 <div class="queue" id="queue" hidden>
   <span id="qtext"></span>
-  <button class="btn g" id="markSent" type="button" style="flex:none">Надіслано</button>
 </div>
 
 <script>
@@ -100,6 +99,8 @@ const FILT=[["all","Усі",null],["new","Нові","var(--st-new)"],["wait","Ч
 const GROUP={new:"new",q1:"wait",wait:"wait",q2:"wait",ask2:"wait",reply:"wait",photo_ok:"photo_ok",photo_no:"no",no:"no"};
 const ARCHIVE_MS=2*24*3600*1000; /* продавець мовчить 2 дні → «Архів» */
 const isArch=it=>(it.status==="wait"||it.status==="ask2")&&it.sentAt&&Date.now()-it.sentAt>=ARCHIVE_MS;
+const STALE_MS=30*864e5;
+const stale=it=>!!it.gone||Date.now()-Date.parse(it.created||it.added||"2100-01-01")>STALE_MS;
 const grp=it=>isArch(it)?"archive":GROUP[it.status||"new"];
 function ago(ms){const m=Math.floor((Date.now()-ms)/60000);if(m<60)return m+" хв";const hh=Math.floor(m/60);if(hh<24)return hh+" год";
   const d=Math.floor(hh/24);return d+" д "+(hh%24)+" год"}
@@ -156,11 +157,12 @@ function card(it){
   const tg_=[br&&br.name,ct&&ct.name,gd&&gd.name,it.size].filter(Boolean).join(" · ");if(tg_)b.append(h("div","tags",tg_));
   const a=h("a","lnk","Відкрити на OLX ↗");a.href=it.url;a.onclick=e=>{if(tg){e.preventDefault();tg.openLink(it.url)}};a.target="_blank";a.rel="noopener";b.append(a);
   if(it.sentAt&&(s==="wait"||s==="ask2"||s==="reply"))b.append(h("div","since","Надіслано "+ago(it.sentAt)+" тому"));
+  if(it.gone&&s!=="new")b.append(h("div","since","⚠ Знято з OLX"));
   const act=h("div","act");const btn=(t,cl,fn)=>{const x=h("button","btn "+cl,t);x.type="button";x.onclick=fn;act.append(x)};
   if(s==="new")btn("Написати","",()=>setS(it,"q1"));
-  if(s==="q1")btn("Скасувати","g",()=>setS(it,"new"));
+  if(s==="q1"){btn("Надіслано","",()=>setS(it,"wait"));btn("Скасувати","g",()=>setS(it,"new"))}
   if(s==="wait"||s==="reply"){btn("Так, є","y",()=>setS(it,"q2"));btn("Ні","n",()=>setS(it,"no"))}
-  if(s==="q2")btn("Скасувати","g",()=>setS(it,"wait"));
+  if(s==="q2"){btn("Надіслано","",()=>setS(it,"ask2"));btn("Скасувати","g",()=>setS(it,"wait"))}
   if(s==="ask2"){btn("Можна","y",()=>setS(it,"photo_ok"));btn("Ні","n",()=>setS(it,"photo_no"))}
   if(s==="no"||s==="photo_no"||s==="photo_ok")btn("↺","g",()=>setS(it,"new"));
   if(s==="new"||s==="no"||s==="photo_no"||isArch(it))btn("Видалити","d",()=>del(it));
@@ -168,7 +170,8 @@ function card(it){
   el.append(b);return el}
 
 function render(){
-  const live=items.filter(i=>i.status!=="deleted");
+  /* Нові оголошення, зняті з OLX або старші за 30 днів, ховаємо самі. З чим ви вже працюєте — лишається. */
+  const live=items.filter(i=>i.status!=="deleted"&&!((i.status||"new")==="new"&&stale(i)));
   /* Нові оголошення показуємо лише ті, що підходять під правила бренду. Те, з чим ви вже працювали, — завжди. */
   const off=live.filter(i=>(i.status||"new")==="new"&&!fits(i));
   const base=live.filter(i=>(showAll||!off.includes(i))&&pass(i));
@@ -189,7 +192,6 @@ function render(){
   $("queue").hidden=!(q1.length||q2.length);
   $("qtext").textContent="У черзі: "+(q1.length+q2.length);
 }
-$("markSent").onclick=()=>{items.forEach(i=>{if(i.status==="q1")setS(i,"wait");else if(i.status==="q2")setS(i,"ask2")});toast("Позначено як надіслані")};
 
 fetch("items.json?"+Date.now()).then(r=>r.json()).then(async d=>{
   items=d;const st=await store.getAll(d.flatMap(i=>["s_"+i.id,"t_"+i.id]));

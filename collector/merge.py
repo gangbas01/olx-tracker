@@ -3,8 +3,10 @@
 
     python3 collector/merge.py found.json [found2.json ...]
 
+found.json — або масив оголошень, або {"items": [...], "gone": [id, ...]}.
 Оголошення, які вже є в items.json (за id), не чіпає — так статуси в трекері
 (і «Видалити») зберігаються. Нові дописує на початок списку, свіжіші першими.
+Зняті з OLX позначає полем "gone"; оголошення, додані понад 90 днів тому, прибирає.
 """
 import json, sys, datetime, pathlib
 
@@ -13,11 +15,26 @@ items_path = root / "items.json"
 items = json.loads(items_path.read_text(encoding="utf-8"))
 have = {i["id"] for i in items}
 
-found = []
+found, gone = [], set()
 for p in sys.argv[1:]:
-    found += json.loads(pathlib.Path(p).read_text(encoding="utf-8"))
+    d = json.loads(pathlib.Path(p).read_text(encoding="utf-8"))
+    if isinstance(d, dict):
+        found += d.get("items", [])
+        gone |= set(d.get("gone", []))
+    else:
+        found += d
 
 today = datetime.date.today().isoformat()
+cutoff = (datetime.date.today() - datetime.timedelta(days=90)).isoformat()
+marked = 0
+for it in items:
+    it.setdefault("added", today)
+    if it["id"] in gone and not it.get("gone"):
+        it["gone"] = today
+        marked += 1
+before = len(items)
+items = [i for i in items if i["added"] >= cutoff]
+pruned = before - len(items)
 new, seen = [], set()
 for it in sorted(found, key=lambda i: i.get("created", ""), reverse=True):
     if not it.get("id") or it["id"] in have or it["id"] in seen:
@@ -34,6 +51,6 @@ items_path.write_text(json.dumps(items, ensure_ascii=False, indent=1) + "\n", en
 by_brand = {}
 for it in new:
     by_brand[it.get("brand", "?")] = by_brand.get(it.get("brand", "?"), 0) + 1
-print(f"нових: {len(new)}, всього в items.json: {len(items)}")
+print(f"нових: {len(new)}, знятих з OLX: {marked}, прибрано старих: {pruned}, всього в items.json: {len(items)}")
 for b, n in sorted(by_brand.items(), key=lambda x: -x[1]):
     print(f"  {b}: {n}")

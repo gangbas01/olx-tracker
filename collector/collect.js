@@ -4,12 +4,14 @@
      window.__olx.done     — чи закінчив
      window.__olx.progress — що зараз робить
      window.__olx.items    — знайдені оголошення, що підходять під правила брендів
-   Забирати результат частинами: JSON.stringify(window.__olx.items.slice(0,80)) і т.д.
-   Далі: python3 collector/merge.py <файл з JSON-масивом> — додасть нові оголошення в items.json. */
+     window.__olx.gone     — id оголошень з трекера, які вже зняті з OLX (сторінка не відкривається)
+   Забрати результат: JSON.stringify({items:window.__olx.items,gone:window.__olx.gone}).
+   Далі: python3 collector/merge.py <файл з цим JSON> — додасть нові оголошення в items.json і позначить зняті. */
 (function(){
   const DAYS=30;          /* беремо оголошення, створені за останні 30 днів */
   const PAGES=2,LIMIT=50; /* до 100 оголошень на кожен пошуковий запит */
-  const st=window.__olx={done:false,progress:"старт",items:[],errors:[],queries:0};
+  const st=window.__olx={done:false,progress:"старт",items:[],gone:[],errors:[],queries:0};
+  const TRACKER="https://gangbas01.github.io/olx-tracker/items.json";
   const since=Date.now()-DAYS*864e5,seen=new Set();
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   const cyr=/[а-яіїєґ]/i;
@@ -51,6 +53,16 @@
         await sleep(500);
       }
     }
+    /* Перевірка, чи оголошення з трекера ще висять на OLX (лише заголовки сторінок, без завантаження). */
+    try{
+      const old=await (await fetch(TRACKER+"?"+Date.now())).json();
+      const todo=old.filter(i=>!i.gone&&i.url);let k=0;
+      const worker=async()=>{while(k<todo.length){const it=todo[k++];st.progress="перевірка "+k+"/"+todo.length;
+        try{const r=await fetch(it.url,{method:"HEAD",redirect:"follow"});
+          if(r.status===404||r.status===410||(r.ok&&!r.url.includes(it.id)))st.gone.push(it.id)}catch(e){}
+        await sleep(150)}};
+      await Promise.all([worker(),worker(),worker(),worker()]);
+    }catch(e){st.errors.push("перевірка: "+e)}
     st.progress="готово";st.done=true;
   })();
   return "збирач запущено";
