@@ -1,0 +1,57 @@
+/* collector/collect.js — збирач оголошень з OLX.
+   Як запускати: на будь-якій сторінці www.olx.ua виконати вміст rules.js, а одразу за ним — цей файл
+   (одним шматком коду). Збирач працює у фоні; стан — у window.__olx:
+     window.__olx.done     — чи закінчив
+     window.__olx.progress — що зараз робить
+     window.__olx.items    — знайдені оголошення, що підходять під правила брендів
+   Забирати результат частинами: JSON.stringify(window.__olx.items.slice(0,80)) і т.д.
+   Далі: python3 collector/merge.py <файл з JSON-масивом> — додасть нові оголошення в items.json. */
+(function(){
+  const DAYS=30;          /* беремо оголошення, створені за останні 30 днів */
+  const PAGES=2,LIMIT=50; /* до 100 оголошень на кожен пошуковий запит */
+  const st=window.__olx={done:false,progress:"старт",items:[],errors:[],queries:0};
+  const since=Date.now()-DAYS*864e5,seen=new Set();
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  const cyr=/[а-яіїєґ]/i;
+  const idOf=u=>((u||"").match(/-(ID[0-9A-Za-z]+)\.html/)||[])[1];
+  const param=(o,k)=>{const p=(o.params||[]).find(p=>p.key===k);return p&&p.value?(p.value.value??p.value.label??""):""};
+  const brandFromParam=(o)=>{const lab=nq((o.params||[]).find(p=>p.key==="brand")?.value?.label||"");
+    if(!lab)return "";const b=BRANDS.find(b=>b.re.some(r=>r.test(lab)));return b?b.id:""};
+  (async()=>{
+    for(const b of BRANDS){
+      const qs=[...new Set([b.v[0],b.v.find(v=>cyr.test(v))].filter(Boolean))];
+      for(const q of qs){
+        for(let page=0;page<PAGES;page++){
+          st.progress=b.name+" · «"+q+"» · сторінка "+(page+1);
+          let d=[];
+          try{
+            const r=await fetch("/api/v1/offers/?offset="+page*LIMIT+"&limit="+LIMIT+"&query="+encodeURIComponent(q)+"&sort_by=created_at:desc");
+            st.queries++;
+            if(!r.ok){st.errors.push(q+": HTTP "+r.status);break}
+            d=(await r.json()).data||[];
+          }catch(e){st.errors.push(q+": "+e);break}
+          for(const o of d){
+            const id=idOf(o.url);if(!id||seen.has(id))continue;
+            if(o.created_time&&Date.parse(o.created_time)<since)continue;
+            const title=String(o.title||"").trim();
+            const brand=brandByTitle(title)||brandFromParam(o);
+            if(brand!==b.id)continue; /* лише бренд, який шукали */
+            const it={id,title,price:+param(o,"price")||0,url:String(o.url).replace("/d/obyavlenie/","/d/uk/obyavlenie/"),brand};
+            if(!fits(it))continue;
+            const sz=String(param(o,"size")||"");if(sz)it.size=sz;
+            const sizes=sizesOf(sz+" "+title);if(sizes.length)it.sizes=sizes;
+            const ph=o.photos&&o.photos[0]&&o.photos[0].link;if(ph)it.photo=ph.replace(":443","").replace("{width}x{height}","600x800");
+            if(o.location&&o.location.city)it.city=o.location.city.name;
+            if(o.created_time)it.created=o.created_time.slice(0,10);
+            seen.add(id);st.items.push(it);
+          }
+          if(d.length<LIMIT)break;
+          await sleep(500);
+        }
+        await sleep(500);
+      }
+    }
+    st.progress="готово";st.done=true;
+  })();
+  return "збирач запущено";
+})();

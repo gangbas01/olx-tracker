@@ -6,6 +6,7 @@
 <meta name="referrer" content="no-referrer">
 <title>OLX → Vinted</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="rules.js"></script>
 <style>
 :root{
   --bg:var(--tg-theme-bg-color,#f3f5f4); --surface:var(--tg-theme-secondary-bg-color,#ffffff);
@@ -65,9 +66,7 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
   <details id="filters">
     <summary>Фільтри <span id="fcount" style="color:var(--accent);font-weight:600"></span></summary>
     <div class="fgrid">
-      <label class="wide">Пошук<input id="q" type="search" placeholder="пуховик, Хаглофс, gore-tex"></label>
-      <label>Бренд<select id="f-brand"></select></label>
-      <label>Категорія<select id="f-cat"></select></label>
+      <label class="wide">Бренд<select id="f-brand"></select></label>
       <label>Стать<select id="f-gender"></select></label>
       <label>Розмір<select id="f-size"></select></label>
       <label class="wide">Ціна, ₴<span class="pr"><input id="pmin" type="number" inputmode="numeric" placeholder="від"><input id="pmax" type="number" inputmode="numeric" placeholder="до"></span></label>
@@ -80,65 +79,11 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
 </div>
 <div class="queue" id="queue" hidden>
   <span id="qtext"></span>
-  <button class="btn" id="copyQ" type="button" style="flex:none">Скопіювати чергу</button>
   <button class="btn g" id="markSent" type="button" style="flex:none">Надіслано</button>
 </div>
 
 <script>
 const tg=window.Telegram&&Telegram.WebApp; if(tg){tg.ready();tg.expand()}
-const MSG1="Добрий день! Чи є ще в наявності?";
-const MSG2="Супер, беру. Можна я використаю ваші фото в оголошенні?";
-/* Правила брендів: що реально продається.
-   v    — як бренд пишуть у назві (латиниця + кирилиця).
-   want — варіанти товару; оголошення підходить, якщо збігся хоч один варіант.
-          Варіант = список груп слів; у назві має бути хоч одне слово з КОЖНОЇ групи варіанту.
-          Порожній want = беремо все від бренду.
-   Слово з * в кінці — початок слова (пухов* = пуховик, пуховий…), без * — ціле слово. */
-const KW={
- microdown:["пухов*","мікропух*","микропух*","мікро пух*","микро пух*","down","puff*","пух"],
- jacket:["куртк*","jacket*","парк*","анорак*","вітрівк*","вітровк*","ветровк*","мембран*","gore*","softshell*","софтшел*"],
- pants:["штан*","брюк*","pants","trousers","напівкомбінезон*","полукомбинезон*","bib*"],
- ski:["гірськолиж*","горнолыж*","лижн*","лыжн*","ski*"],
- outdoor:["куртк*","jacket*","пухов*","down","puff*","парк*","анорак*","вітрівк*","вітровк*","ветровк*","мембран*","gore*","softshell*","софтшел*",
-          "фліс*","флис*","fleece","штан*","брюк*","pants","трекінг*","трекинг*","outdoor","аутдор*","жилет*","vest","термо*","base layer"],
- sweater:["светр*","свитер*","sweater*","джемпер*","jumper*","knit*","в'язан*","вязан*"],
- kofta:["кофт*","светр*","свитер*","sweater*","джемпер*","кардиган*","cardigan*","худі","hoodie*","світшот*","свитшот*","sweatshirt*"],
- wool:["шерст*","вовн*","wool*","кашемір*","кашемир*","cashmere","мерино*","merino*","lambswool"],
- harrington:["harrington*","харрінгтон*","харрингтон*","харінгтон*","харингтон*","харик*","харік*"],
- tee:["футболк*","t-shirt*","tshirt*","tee","tees","майк*"],
- track:["олімпійк*","олимпийк*","track jacket","track top","tracktop","track*","зіп*","зип*","zip*"],
- tape:["лампас*","taped","tape*","смуг*","полос*"],
- bag:["сумк*","bag*","клатч*","бананк*","поясн*","шопер*","рюкзак*"],
- nylon:["нейлон*","nylon","re-nylon"],
- cup:["america's cup","americas cup","america cup","cup","cups","капс","кап","капси"],
- men:["чолов*","мужск*","мужчин*","men","mens","men's","man"]
-};
-const BRANDS=[
- {id:"haglofs",name:"Haglöfs",note:"мікропуховики",v:["Haglöfs","Haglofs","Hagloefs","Haglof","Хаглофс","Хагльофс","Хаглёфс","Хаглефс"],want:[[KW.microdown]]},
- {id:"ortovox",name:"Ortovox",note:"весь одяг",v:["Ortovox","Orto vox","Ортовокс","Ортовох"],want:[]},
- {id:"margiela",name:"Maison Margiela",note:"Replica, Gats",v:["Maison Margiela","Margiela","MM6","Мейсон Маржела","Мейсон Марджела","Мезон Маржела","Маржела","Марджела"],
-  want:[[["replica","реплік*","реплик*","gats","gat","гатс","гац","ґатс"]]]},
- {id:"fredperry",name:"Fred Perry",note:"олімпійки з лампасами, базові футболки",v:["Fred Perry","Fredperry","Фред Перрі","Фред Перри","Фред Пері","Фред Пери"],
-  want:[[KW.track,KW.tape],[KW.tee]]},
- {id:"prada",name:"Prada",note:"нейлонові сумки, кросівки America's Cup",v:["Prada","Прада"],want:[[KW.bag,KW.nylon],[KW.cup]]},
- {id:"rab",name:"Rab",note:"гірськолижні куртки, штани, outdoor",v:["Rab","Рэб","Реб","Раб"],want:[[KW.outdoor]]},
- {id:"patagonia",name:"Patagonia",note:"мікропуховики",v:["Patagonia","Патагонія","Патагония"],want:[[KW.microdown.concat(["nano*"])]]},
- {id:"peak",name:"Peak Performance",note:"мікропуховики, гірськолижні куртки",v:["Peak Performance","Peakperformance","Пік Перформанс","Пик Перформанс","Пік Перфоманс","Пик Перфоманс"],
-  want:[[KW.microdown],[KW.jacket],[KW.ski]]},
- {id:"icebreaker",name:"Icebreaker",note:"тільки чоловіче",v:["Icebreaker","Ice breaker","Айсбрейкер","Айсбрекер"],want:[[KW.men]]},
- {id:"stone",name:"Stone Island",note:"светри",v:["Stone Island","Stoneisland","Стон Айленд","Стоун Айленд","Стон Айланд","Стоун Айланд"],want:[[KW.sweater]]},
- {id:"dale",name:"Dale of Norway",note:"светри, кофти",v:["Dale of Norway","Dale","Дейл оф Норвей","Дейл"],want:[[KW.kofta]]},
- {id:"barbour",name:"Barbour",note:"вовняні речі",v:["Barbour","Барбур","Барбор"],want:[[KW.wool]]},
- {id:"arcteryx",name:"Arc'teryx",note:"гірськолижні куртки, штани",v:["Arc'teryx","Arcteryx","Arc teryx","Arc’teryx","Артерикс","Артерікс","Арктерикс","Арктерікс"],want:[[KW.jacket],[KW.pants],[KW.ski]]},
- {id:"balenciaga",name:"Balenciaga",note:"кросівки Arena",v:["Balenciaga","Баленсіага","Баленсиага"],want:[[["arena","арена"]]]},
- {id:"tnf",name:"The North Face",note:"куртки, outdoor",v:["The North Face","North Face","TNF","Норт Фейс","Норт Фэйс"],want:[[KW.outdoor]]},
- {id:"mammut",name:"Mammut",note:"куртки, outdoor",v:["Mammut","Маммут","Мамут"],want:[[KW.outdoor]]},
- {id:"norrona",name:"Norrøna",note:"куртки, outdoor",v:["Norrøna","Norrona","Норрона","Норона"],want:[[KW.outdoor]]},
- {id:"ralph",name:"Ralph Lauren",note:"вовняні светри; харрінгтони (Polo)",v:["Polo Ralph Lauren","Ralph Lauren","Ральф Лорен","Ральф Лаурен","Поло Ральф Лорен"],
-  want:[[KW.sweater,KW.wool],[KW.harrington]]},
- {id:"ysl",name:"Saint Laurent",note:"харрінгтони, кофти",v:["Saint Laurent","Yves Saint Laurent","YSL","Сен Лоран","Сен-Лоран","Сан Лоран","Ів Сен Лоран"],
-  want:[[KW.harrington],[KW.kofta]]},
- {id:"levis",name:"Levi's",note:"модель 512",v:["Levi's","Levis","Levi’s","Levi","Левіс","Левис","Левайс","Лівайс","Ливайс"],want:[[["512"]]]}];
 const CATS=[
  {id:"jacket",name:"Куртки",kw:["куртк","пухов","вітрівк","вітровк","ветровк","парк","jacket","анорак"]},
  {id:"jeans",name:"Джинси / штани",kw:["джинс","jeans","штани","штаны","брюк","pants"]},
@@ -159,16 +104,6 @@ const grp=it=>isArch(it)?"archive":GROUP[it.status||"new"];
 function ago(ms){const m=Math.floor((Date.now()-ms)/60000);if(m<60)return m+" хв";const hh=Math.floor(m/60);if(hh<24)return hh+" год";
   const d=Math.floor(hh/24);return d+" д "+(hh%24)+" год"}
 
-const norm=s=>String(s||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/ё/g,"е");
-const esc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
-const nq=s=>norm(s).replace(/[’`ʼ]/g,"'");
-const wre=v=>{const st=v.endsWith("*"),w=nq(st?v.slice(0,-1):v);
-  return new RegExp("(^|[^a-zа-яіїєґ0-9'])"+esc(w)+(st?"":"(?=$|[^a-zа-яіїєґ0-9])"))};
-BRANDS.forEach(b=>{b.re=b.v.map(wre);b.wantRe=b.want.map(alt=>alt.map(gr=>gr.map(wre)))});
-/* Чи підходить оголошення під правила свого бренду (що реально продається). */
-function fits(it){const b=BRANDS.find(x=>x.id===brandOf(it));if(!b)return false;if(!b.wantRe.length)return true;
-  const t=nq(it.title);return b.wantRe.some(alt=>alt.every(gr=>gr.some(r=>r.test(t))))}
-const brandOf=it=>it.brand||(BRANDS.find(b=>b.re.some(r=>r.test(nq(it.title))))||{}).id||"";
 const catOf=it=>it.category||(CATS.find(c=>c.kw.some(k=>norm(it.title).includes(norm(k))))||{}).id||"";
 const genOf=it=>it.gender||(GENDERS.find(g=>g.kw.some(k=>norm(" "+it.title).includes(norm(k))))||{}).id||"";
 
@@ -184,23 +119,21 @@ const store={
   set(k,v){if(this.cloud)tg.CloudStorage.setItem(k,v);else try{localStorage.setItem(k,v)}catch(e){}}
 };
 
-let items=[],sf="all",showAll=false;const F={q:"",brand:"",cat:"",gender:"",size:"",pmin:"",pmax:""};
+let items=[],sf="all",showAll=false;const F={brand:"",gender:"",size:"",pmin:"",pmax:""};
 const $=id=>document.getElementById(id);
 const h=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 function fill(sel,any,opts,groups){sel.replaceChildren(new Option(any,""));
   if(groups)for(const[g,l]of Object.entries(groups)){const og=document.createElement("optgroup");og.label=g;l.forEach(v=>og.append(new Option(v,v)));sel.append(og)}
   else opts.forEach(o=>sel.append(new Option(o.name,o.id)))}
-fill($("f-brand"),"Усі",BRANDS);fill($("f-cat"),"Усі",CATS);fill($("f-gender"),"Будь-яка",GENDERS);fill($("f-size"),"Будь-який",null,SIZES);
-const fm={q:"q",brand:"f-brand",cat:"f-cat",gender:"f-gender",size:"f-size",pmin:"pmin",pmax:"pmax"};
+fill($("f-brand"),"Усі",BRANDS);fill($("f-gender"),"Будь-яка",GENDERS);fill($("f-size"),"Будь-який",null,SIZES);
+const fm={brand:"f-brand",gender:"f-gender",size:"f-size",pmin:"pmin",pmax:"pmax"};
 for(const[k,id]of Object.entries(fm))$(id).addEventListener("input",()=>{F[k]=$(id).value;render()});
 $("reset").onclick=()=>{for(const[k,id]of Object.entries(fm)){F[k]="";$(id).value=""}render()};
 
 function pass(it){
-  if(F.q){const q=norm(F.q);const b=BRANDS.find(b=>b.v.some(v=>norm(v)===q));if(b?brandOf(it)!==b.id:!norm(it.title).includes(q))return false}
   if(F.brand&&brandOf(it)!==F.brand)return false;
-  if(F.cat&&catOf(it)!==F.cat)return false;
   if(F.gender&&genOf(it)!==F.gender)return false;
-  if(F.size&&String(it.size||"").toUpperCase()!==F.size)return false;
+  if(F.size&&!(it.sizes||sizesOf((it.size||"")+" "+it.title)).includes(F.size))return false;
   const p=+it.price||0;if(F.pmin!==""&&p<+F.pmin)return false;if(F.pmax!==""&&p>+F.pmax)return false;
   return true}
 function setS(it,s){if((s==="wait"&&it.status==="q1")||(s==="ask2"&&it.status==="q2")){it.sentAt=Date.now();store.set("t_"+it.id,String(it.sentAt))}
@@ -256,15 +189,6 @@ function render(){
   $("queue").hidden=!(q1.length||q2.length);
   $("qtext").textContent="У черзі: "+(q1.length+q2.length);
 }
-function queueText(){
-  const q1=items.filter(i=>i.status==="q1"),q2=items.filter(i=>i.status==="q2");let t="";
-  if(q1.length)t+="Надішли «"+MSG1+"»:\n"+q1.map(i=>i.url).join("\n")+"\n\n";
-  if(q2.length)t+="Надішли «"+MSG2+"»:\n"+q2.map(i=>i.url).join("\n");
-  return t.trim()}
-$("copyQ").onclick=()=>{const t=queueText();
-  const ok=()=>toast("Скопійовано. Вставте в чат з Claude");
-  try{navigator.clipboard.writeText(t).then(ok,()=>fallback(t))}catch(e){fallback(t)}};
-function fallback(t){const ta=document.createElement("textarea");ta.value=t;document.body.append(ta);ta.select();try{document.execCommand("copy");toast("Скопійовано")}catch(e){}ta.remove()}
 $("markSent").onclick=()=>{items.forEach(i=>{if(i.status==="q1")setS(i,"wait");else if(i.status==="q2")setS(i,"ask2")});toast("Позначено як надіслані")};
 
 fetch("items.json?"+Date.now()).then(r=>r.json()).then(async d=>{
