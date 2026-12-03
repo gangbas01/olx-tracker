@@ -120,13 +120,9 @@ function sizesOf(s){const t=" "+String(s||"").toUpperCase().replace(/[ХX]{1}(?=
   return [...out]}
 if(typeof module!=="undefined")module.exports={KW,BRANDS,norm,nq,wre,fits,variantOf,badSize,brandOf,brandByTitle,sizesOf};
 
-/* Слова для описания и хэштеги Vinted (итальянский), по образцам объявлений */
-const TITLE_TRIGGERS=["vintage","archivio","Y2K","anni 2000","old money","U2K","monogramma","archive"];
-const HASHTAGS_COMMON=["#Vintage","#VintedStyle","#Streetwear","#RetroStyle"];
-const HASHTAGS_STYLE=["#Y2K","#Y2KFashion","#Archivio","#OldMoney","#ArchiveFashion","#DesignerVintage","#CasualStyle"];
-const HASHTAGS_BY_TYPE={
-  maglia:["#MagliaVintage","#Longsleeve"],
-  scarpe:["#SneakersVintage","#DesignerSneakers","#LuxurySneakers","#ScarpeUomo"]};
-const HASHTAGS_BY_BRAND={
-  "Maison Margiela":["#MaisonMargiela","#MargielaReplica","#GAT"],
-  "Dolce & Gabbana":["#DolceGabbana","#DG","#Monogram"]};
+/* Слова для описания и хэштеги Vinted (итальянский). Бренд, тип вещи и размер берутся из самого объявления. */
+const TITLE_TRIGGERS=["vintage","archivio","Y2K","anni 2000","old money","U2K","archive",
+  "outdoor","Gore-Tex","gorpcore","trekking","montagna","alpinismo","techwear"];
+const HASHTAGS_COMMON=["#Vintage","#VintedStyle","#Streetwear","#RetroStyle","#CasualStyle"];
+const HASHTAGS_STYLE=["#Y2K","#Y2KFashion","#Archivio","#OldMoney","#ArchiveFashion","#DesignerVintage"];
+const HASHTAGS_OUTDOOR=["#Outdoor","#GoreTex","#Gorpcore","#Trekking"];
