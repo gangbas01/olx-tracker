@@ -185,13 +185,14 @@ function render(){
   if(off.length){hi.append((showAll?"Показано":"Сховано")+" не за правилами брендів: "+off.length);
     const t=h("button",null,showAll?"сховати":"показати");t.type="button";t.onclick=()=>{showAll=!showAll;render()};hi.append(t)}
   const ch=$("chips");ch.replaceChildren();
-  for(const[k,t,c]of FILT){const n=k==="all"?base.length:base.filter(i=>grp(i)===k).length;
+  for(const[k,t,c]of FILT){const n=k==="all"?base.filter(i=>grp(i)!=="photo").length:base.filter(i=>grp(i)===k).length;
     const x=h("button","chip");x.type="button";x.setAttribute("aria-pressed",String(sf===k));
     if(c){const d=h("i");d.style.background=c;x.append(d)}x.append(t," ",h("b",null,String(n)));x.onclick=()=>{sf=k;render()};ch.append(x)}
   const bsel=BRANDS.find(b=>b.id===F.brand),vb=$("variants");vb.hidden=!bsel;vb.replaceChildren();
   if(bsel){vb.append("Шукати на OLX:");bsel.v.forEach(v=>vb.append(h("span",null,v)));vb.append(h("div",null,"Беремо: "+bsel.note))}
   const act=Object.values(F).filter(v=>v!=="").length;$("fcount").textContent=act?"· "+act:"";
-  const list=base.filter(i=>sf==="all"||grp(i)===sf);
+  /* «Усі» не показує оголошення з «Підтвердити фото» — вони лише у своїй вкладці */
+  const list=base.filter(i=>sf==="all"?grp(i)!=="photo":grp(i)===sf);
   const g=$("grid");g.replaceChildren();
   if(!list.length)g.append(h("div","empty","Нічого не знайдено."));else list.forEach(it=>g.append(card(it)));
   const q1=items.filter(i=>i.status==="q1");
