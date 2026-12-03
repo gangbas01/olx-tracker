@@ -1,15 +1,24 @@
 #!/usr/bin/env python3
 """Зберігає фото оголошень з items.json у папку (за замовчуванням «Фотки»).
-Запуск:  python save_photos.py "C:\\шлях\\до\\Фотки" [шлях_до_items.json]
+Запуск:  python save_photos.py "C:\\шлях\\до\\Фотки" [--ids yes_ids.json] [--src items.json]
+  --ids  — лише оголошення з цього списку ID (файл кнопки «Скачати «Так, є»» у трекері).
+           Без --ids зберігаються фото всіх оголошень.
 Файли не використовуються ніде, доки ви самі не вирішите. Вже збережені пропускаються."""
-import json, os, re, sys, urllib.request
+import argparse, json, os, re, urllib.request
 
-out = sys.argv[1] if len(sys.argv) > 1 else "Фотки"
-src = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(__file__), "..", "items.json")
-os.makedirs(out, exist_ok=True)
+p = argparse.ArgumentParser()
+p.add_argument("out", nargs="?", default="Фотки")
+p.add_argument("--ids", help="JSON-список ID, що відповіли «Так, є»")
+p.add_argument("--src", default=os.path.join(os.path.dirname(__file__), "..", "items.json"))
+a = p.parse_args()
 
-with open(src, encoding="utf-8") as f:
+os.makedirs(a.out, exist_ok=True)
+with open(a.src, encoding="utf-8") as f:
     items = json.load(f)
+if a.ids:
+    with open(a.ids, encoding="utf-8") as f:
+        wanted = set(str(x) for x in json.load(f))
+    items = [it for it in items if str(it["id"]) in wanted]
 
 saved = skipped = failed = 0
 for it in items:
@@ -18,7 +27,7 @@ for it in items:
         continue
     safe = re.sub(r"[^\w-]", "_", str(it["id"]))
     ext = os.path.splitext(url.split("?")[0])[1] or ".jpg"
-    path = os.path.join(out, f"{safe}{ext}")
+    path = os.path.join(a.out, f"{safe}{ext}")
     if os.path.exists(path):
         skipped += 1
         continue

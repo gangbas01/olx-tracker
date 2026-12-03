@@ -76,6 +76,7 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
       <label>Розмір<select id="f-size"></select></label>
       <label class="wide">Ціна, ₴<span class="pr"><input id="pmin" type="number" inputmode="numeric" placeholder="від"><input id="pmax" type="number" inputmode="numeric" placeholder="до"></span></label>
       <div class="variants" id="variants" hidden></div>
+      <button class="btn g wide" id="exportyes" type="button">Скачати «Так, є» (для save_photos.py)</button>
       <button class="btn g wide" id="reset" type="button">Скинути фільтри</button>
     </div>
   </details>
@@ -135,6 +136,10 @@ function fill(sel,any,opts,groups){sel.replaceChildren(new Option(any,""));
 fill($("f-brand"),"Усі",BRANDS);fill($("f-gender"),"Будь-яка",GENDERS);fill($("f-size"),"Будь-який",null,SIZES);
 const fm={brand:"f-brand",gender:"f-gender",size:"f-size",pmin:"pmin",pmax:"pmax"};
 for(const[k,id]of Object.entries(fm))$(id).addEventListener("input",()=>{F[k]=$(id).value;render()});
+/* Експорт ID оголошень зі статусом «Є» — для collector/save_photos.py --ids */
+$("exportyes").onclick=()=>{const ids=items.filter(i=>i.status==="yes").map(i=>String(i.id));
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(ids,null,2)],{type:"application/json"}));
+  a.download="yes_ids.json";document.body.appendChild(a);a.click();a.remove();toast("Збережено ID: "+ids.length)};
 $("reset").onclick=()=>{for(const[k,id]of Object.entries(fm)){F[k]="";$(id).value=""}render()};
 
 function pass(it){
