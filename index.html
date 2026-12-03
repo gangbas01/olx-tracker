@@ -188,7 +188,10 @@ async function genDesc(it){
   if(b64)parts.push({inline_data:{mime_type:"image/jpeg",data:b64}});
   let r=null;
   for(const m of GEM_MODELS){ /* 404 = такої моделі немає, пробуємо наступну */
-    r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contents:[{parts}]})});
+    for(let k=0;k<3;k++){ /* 503 = перевантаження, пробуємо ще раз через паузу */
+      r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contents:[{parts}]})});
+      if(r.status!==503)break;
+      await new Promise(res=>setTimeout(res,3000))}
     if(r.status!==404)break}
   if(!r.ok){let d="";try{const e=await r.json();d=(e.error&&e.error.message)||""}catch(x){}
     throw new Error("Gemini HTTP "+r.status+(d?": "+d.slice(0,160):""))}
