@@ -119,3 +119,14 @@ function sizesOf(s){const t=" "+String(s||"").toUpperCase().replace(/[ХX]{1}(?=
   (t.match(/(?<!\d)(3[6-9]|4[0-6])(?:[.,]5)?(?!\d)/g)||[]).forEach(x=>out.add(x.replace(/[.,]5/,"")));
   return [...out]}
 if(typeof module!=="undefined")module.exports={KW,BRANDS,norm,nq,wre,fits,variantOf,badSize,brandOf,brandByTitle,sizesOf};
+
+/* Слова для описания и хэштеги Vinted (итальянский), по образцам объявлений */
+const TITLE_TRIGGERS=["vintage","archivio","Y2K","anni 2000","old money","U2K","monogramma","archive"];
+const HASHTAGS_COMMON=["#Vintage","#VintedStyle","#Streetwear","#RetroStyle"];
+const HASHTAGS_STYLE=["#Y2K","#Y2KFashion","#Archivio","#OldMoney","#ArchiveFashion","#DesignerVintage","#CasualStyle"];
+const HASHTAGS_BY_TYPE={
+  maglia:["#MagliaVintage","#Longsleeve"],
+  scarpe:["#SneakersVintage","#DesignerSneakers","#LuxurySneakers","#ScarpeUomo"]};
+const HASHTAGS_BY_BRAND={
+  "Maison Margiela":["#MaisonMargiela","#MargielaReplica","#GAT"],
+  "Dolce & Gabbana":["#DolceGabbana","#DG","#Monogram"]};
