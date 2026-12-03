@@ -169,7 +169,7 @@ function toast(t,undo){document.querySelectorAll(".toast").forEach(x=>x.remove()
 
 /* Пакет для Vinted (вкладка «Підтвердити фото»): усі фото, опис італійською (Gemini), копіювання, пошук на Vinted, питання продавцю. Ціну не рахуємо. */
 const SELLER_MSG="Добрий день! Чи можна використати ваше фото цього оголошення для мого продажу? Дякую!";
-const GEM_MODEL="gemini-2.5-flash";
+const GEM_MODELS=["gemini-flash-latest","gemini-2.5-flash","gemini-2.0-flash"];
 function gemKey(){try{return localStorage.getItem("gemkey")||""}catch(e){return""}}
 function descStore(id){try{return localStorage.getItem("d_"+id)||""}catch(e){return""}}
 function descSave(id,v){try{localStorage.setItem("d_"+id,v)}catch(e){}}
@@ -186,7 +186,10 @@ async function genDesc(it){
   const parts=[{text:prompt}];
   const b64=it.photo?await imgB64(it.photo):null;
   if(b64)parts.push({inline_data:{mime_type:"image/jpeg",data:b64}});
-  const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEM_MODEL}:generateContent?key=${encodeURIComponent(key)}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contents:[{parts}]})});
+  let r=null;
+  for(const m of GEM_MODELS){ /* 404 = такої моделі немає, пробуємо наступну */
+    r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contents:[{parts}]})});
+    if(r.status!==404)break}
   if(!r.ok)throw new Error("Gemini HTTP "+r.status);
   const j=await r.json();const txt=((j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts)||[]).map(p=>p.text||"").join("").trim();
   if(!txt)throw new Error("порожня відповідь");
