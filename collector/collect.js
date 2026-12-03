@@ -43,7 +43,7 @@
             const sz=String(param(o,"size")||"");if(sz)it.size=sz;
             const sizes=sizesOf(sz+" "+title);if(sizes.length)it.sizes=sizes;
             if(!fits(it))continue; /* бренд, товар, стеля ціни, розмір */
-            const ph=o.photos&&o.photos[0]&&o.photos[0].link;if(ph)it.photo=ph.replace(":443","").replace("{width}x{height}","600x800");
+            const fx=l=>String(l).replace(":443","").replace("{width}x{height}","600x800");const phs=(o.photos||[]).map(p=>p&&p.link).filter(Boolean).slice(0,8).map(fx);if(phs.length){it.photos=phs;it.photo=phs[0]}
             if(o.location&&o.location.city)it.city=o.location.city.name;
             if(o.created_time)it.created=o.created_time.slice(0,10);
             seen.add(id);st.items.push(it);

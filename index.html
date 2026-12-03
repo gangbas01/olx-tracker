@@ -59,6 +59,9 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
 .pack textarea{width:100%;box-sizing:border-box;font:inherit;border:1px solid var(--line);border-radius:8px;padding:6px;background:var(--surface);color:var(--fg)}
 .pack .row{display:flex;gap:6px;flex-wrap:wrap}
 .pack .row .btn{flex:1 1 40%}
+.gal{display:flex;gap:6px;overflow-x:auto}
+.gal img{width:120px;height:160px;object-fit:cover;border-radius:8px;display:block}
+.pack .since{color:var(--muted)}
 .since{font-size:11px;color:var(--muted)}
 .card[data-s="archive"]{opacity:.75}
 .modes{display:flex;gap:6px;max-width:900px;margin:0 auto;padding:10px 14px 0}
@@ -81,6 +84,7 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
       <label>Розмір<select id="f-size"></select></label>
       <label class="wide">Ціна, ₴<span class="pr"><input id="pmin" type="number" inputmode="numeric" placeholder="від"><input id="pmax" type="number" inputmode="numeric" placeholder="до"></span></label>
       <div class="variants" id="variants" hidden></div>
+      <label class="wide">Ключ Gemini (лише на цьому пристрої)<input id="gemkey" type="password" autocomplete="off"></label>
       <button class="btn g wide" id="exportyes" type="button">Скачати «Так, є» (для save_photos.py)</button>
       <button class="btn g wide" id="reset" type="button">Скинути фільтри</button>
     </div>
@@ -142,6 +146,7 @@ fill($("f-brand"),"Усі",BRANDS);fill($("f-gender"),"Будь-яка",GENDERS)
 const fm={brand:"f-brand",gender:"f-gender",size:"f-size",pmin:"pmin",pmax:"pmax"};
 for(const[k,id]of Object.entries(fm))$(id).addEventListener("input",()=>{F[k]=$(id).value;render()});
 /* Експорт ID оголошень зі статусом «Є» — для collector/save_photos.py --ids */
+$("gemkey").value=gemKey();$("gemkey").onchange=e=>{try{localStorage.setItem("gemkey",e.target.value.trim())}catch(x){}};
 $("exportyes").onclick=()=>{const ids=items.filter(i=>i.status==="yes").map(i=>String(i.id));
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(ids,null,2)],{type:"application/json"}));
   a.download="yes_ids.json";document.body.appendChild(a);a.click();a.remove();toast("Збережено ID: "+ids.length)};
@@ -153,7 +158,8 @@ function pass(it){
   if(F.size&&!(it.sizes||sizesOf((it.size||"")+" "+it.title)).includes(F.size))return false;
   const p=+it.price||0;if(F.pmin!==""&&p<+F.pmin)return false;if(F.pmax!==""&&p>+F.pmax)return false;
   return true}
-function setS(it,s){if((s==="wait"&&it.status==="q1")||(s==="ask2"&&it.status==="q2")){it.sentAt=Date.now();store.set("t_"+it.id,String(it.sentAt))}
+function setS(it,s){if(s==="yes"&&gemKey()&&!descStore(it.id)){genDesc(it).then(r=>{descSave(it.id,r.text);if(grp(it)==="photo")render()}).catch(()=>{})}
+  if((s==="wait"&&it.status==="q1")||(s==="ask2"&&it.status==="q2")){it.sentAt=Date.now();store.set("t_"+it.id,String(it.sentAt))}
   it.status=s;store.set("s_"+it.id,s);if(tg&&tg.HapticFeedback)tg.HapticFeedback.selectionChanged();render()}
 /* «Видалити»: оголошення зникає назавжди (статус зберігається за ID, тож навіть якщо воно знову потрапить у список — не з'явиться). */
 function del(it){const prev=it.status;setS(it,"deleted");toast("Видалено",()=>setS(it,prev))}
@@ -161,10 +167,30 @@ function toast(t,undo){document.querySelectorAll(".toast").forEach(x=>x.remove()
   if(undo){const u=h("button","undo","Скасувати");u.type="button";u.onclick=()=>{undo();e.remove()};e.append(u)}
   document.body.append(e);setTimeout(()=>e.remove(),undo?4000:1600)}
 
-/* Пакет для Vinted (вкладка «Підтвердити фото»): фото, чернетка тексту з тегами, копіювання, пошук на Vinted, питання продавцю. Ціну не рахуємо. */
+/* Пакет для Vinted (вкладка «Підтвердити фото»): усі фото, опис італійською (Gemini), копіювання, пошук на Vinted, питання продавцю. Ціну не рахуємо. */
 const SELLER_MSG="Добрий день! Чи можна використати ваше фото цього оголошення для мого продажу? Дякую!";
+const GEM_MODEL="gemini-2.5-flash";
+function gemKey(){try{return localStorage.getItem("gemkey")||""}catch(e){return""}}
+function descStore(id){try{return localStorage.getItem("d_"+id)||""}catch(e){return""}}
+function descSave(id,v){try{localStorage.setItem("d_"+id,v)}catch(e){}}
 function copyBtn(label,getText){const x=h("button","btn g",label);x.type="button";
   x.onclick=async()=>{try{await navigator.clipboard.writeText(getText());toast("Скопійовано")}catch(e){toast("Не вдалося скопіювати")}};return x}
+async function imgB64(url){try{const r=await fetch(url,{mode:"cors"});if(!r.ok)return null;const b=await r.blob();if(b.size>4e6)return null;
+  return await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result).split(",")[1]);fr.readAsDataURL(b)})}catch(e){return null}}
+/* Опис італійською через Gemini. Ключ зберігається лише в цьому браузері, у коді його немає. */
+async function genDesc(it){
+  const key=gemKey();if(!key)throw new Error("немає ключа Gemini у фільтрах");
+  const t0=Date.now();
+  const br=BRANDS.find(x=>x.id===brandOf(it)),ct=CATS.find(x=>x.id===catOf(it));
+  const prompt=`Scrivi un annuncio in italiano per Vinted per questo capo di seconda mano: un titolo breve e una descrizione di 3-5 frasi. Dati: marca ${br?br.name:"non nota"}, categoria ${ct?ct.name:"non nota"}, taglia ${(it.sizes||[])[0]||"non nota"}, titolo originale: "${it.title}". Descrivi solo ciò che si vede nella foto o risulta dai dati, senza inventare materiali o condizioni. Usa, dove si adatta, parole come vintage, archivio, Y2K, old money, outdoor, Gore-Tex, streetwear. Non scrivere prezzi. Chiudi con 10-14 hashtag. Rispondi solo con il testo dell'annuncio.`;
+  const parts=[{text:prompt}];
+  const b64=it.photo?await imgB64(it.photo):null;
+  if(b64)parts.push({inline_data:{mime_type:"image/jpeg",data:b64}});
+  const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEM_MODEL}:generateContent?key=${encodeURIComponent(key)}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contents:[{parts}]})});
+  if(!r.ok)throw new Error("Gemini HTTP "+r.status);
+  const j=await r.json();const txt=((j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts)||[]).map(p=>p.text||"").join("").trim();
+  if(!txt)throw new Error("порожня відповідь");
+  return {text:txt,sec:(Date.now()-t0)/1000,photoUsed:!!b64}}
 function photoPack(it){
   const pk=h("div","pack");
   const br=BRANDS.find(x=>x.id===brandOf(it)),ct=CATS.find(x=>x.id===catOf(it));
@@ -172,16 +198,25 @@ function photoPack(it){
   const tags=[...HASHTAGS_COMMON,...HASHTAGS_STYLE,...(br?["#"+br.name.replace(/\W/g,"")]:[]),...(sz?["#Taglia"+sz]:[])];
   const tagStr=[...new Set(tags)].slice(0,14).join(" ");
   const title=[br&&br.name,ct&&ct.name,sz&&"taglia "+sz].filter(Boolean).join(" · ");
-  if(it.photo){const im=new Image();im.referrerPolicy="no-referrer";im.alt="";im.src=it.photo;im.onerror=()=>im.remove();
-    const a=h("a","lnk","Зберегти фото");a.href=it.photo;a.target="_blank";a.rel="noopener";a.download=String(it.id)+".jpg";
-    pk.append(im,a)}
-  const ta=h("textarea",null,"");ta.rows=6;ta.value=title+"\n\n[опис італійською]\n\n"+tagStr;
-  pk.append(ta);
+  const photos=(it.photos&&it.photos.length?it.photos:[it.photo]).filter(Boolean);
+  const gal=h("div","gal");
+  photos.forEach((u,i)=>{const im=new Image();im.referrerPolicy="no-referrer";im.alt="";im.loading="lazy";im.src=u;im.onerror=()=>im.remove();
+    const a=h("a",null,"");a.href=u;a.target="_blank";a.rel="noopener";a.download=it.id+"_"+(i+1)+".jpg";a.append(im);gal.append(a)});
+  const ta=h("textarea",null,"");ta.rows=7;ta.value=descStore(it.id);ta.placeholder="Опис італійською: натисніть «Написати опис»";
+  ta.oninput=()=>descSave(it.id,ta.value);
+  const info=h("div","since","");
+  const gb=h("button","btn g","Написати опис");gb.type="button";
+  gb.onclick=async()=>{gb.disabled=true;info.textContent="Пишу опис…";
+    try{const r=await genDesc(it);ta.value=r.text;descSave(it.id,r.text);
+      info.textContent="Готово за "+r.sec.toFixed(1)+" с"+(r.photoUsed?" (з фото)":" (без фото)")}
+    catch(e){info.textContent="Помилка: "+e.message}
+    gb.disabled=false};
+  const row0=h("div","row");row0.append(gb,copyBtn("Копіювати все",()=>[title,ta.value,tagStr].filter(Boolean).join("\n\n")));
   const r1=h("div","row");r1.append(copyBtn("Копіювати опис",()=>ta.value),copyBtn("Копіювати теги",()=>tagStr));
   const r2=h("div","row");r2.append(copyBtn("Копіювати назву",()=>title),copyBtn("Питання продавцю",()=>SELLER_MSG));
   const q=encodeURIComponent([br&&br.name,ct&&ct.name].filter(Boolean).join(" "));
   const vl=h("a","lnk","Шукати на Vinted ↗");vl.href="https://www.vinted.it/catalog?search_text="+q;vl.target="_blank";vl.rel="noopener";
-  pk.append(r1,r2,vl);return pk}
+  pk.append(gal,row0,info,ta,r1,r2,vl);return pk}
 
 function card(it){
   const s=it.status||"new",[lbl,c]=isArch(it)?ST.archive:(ST[s]||ST.new);

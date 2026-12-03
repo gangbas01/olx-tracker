@@ -24,6 +24,14 @@ for p in sys.argv[1:]:
     else:
         found += d
 
+# Старим оголошенням дописуємо всі фото (раніше було лише перше)
+found_by_id = {i["id"]: i for i in found if i.get("id")}
+for it in items:
+    f = found_by_id.get(it["id"])
+    if f and f.get("photos") and not it.get("photos"):
+        it["photos"] = f["photos"]
+        it.setdefault("photo", f["photos"][0])
+
 today = datetime.date.today().isoformat()
 cutoff = (datetime.date.today() - datetime.timedelta(days=90)).isoformat()
 marked = 0
