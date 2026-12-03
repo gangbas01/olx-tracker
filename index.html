@@ -223,7 +223,9 @@ function photoPack(it){
   const row0=h("div","row");row0.append(gb,copyBtn("Копіювати все",()=>[title,ta.value,tagStr].filter(Boolean).join("\n\n")));
   const r1=h("div","row");r1.append(copyBtn("Копіювати опис",()=>ta.value),copyBtn("Копіювати теги",()=>tagStr));
   const r2=h("div","row");r2.append(copyBtn("Копіювати назву",()=>title),copyBtn("Питання продавцю",()=>SELLER_MSG));
-  const q=encodeURIComponent([br&&br.name,ct&&ct.name].filter(Boolean).join(" "));
+  /* Пошук на Vinted по-італійськи: бренд + тип вещі італійською */
+  const IT_CAT={jacket:"giacca",jeans:"jeans",tshirt:"maglietta",sweater:"felpa",shoes:"sneakers"};
+  const q=encodeURIComponent([br&&br.name,ct&&IT_CAT[ct.id]].filter(Boolean).join(" "));
   const vl=h("a","lnk","Шукати на Vinted ↗");vl.href="https://www.vinted.it/catalog?search_text="+q;vl.target="_blank";vl.rel="noopener";
   pk.append(gal,row0,info,ta,r1,r2,vl);return pk}
 
