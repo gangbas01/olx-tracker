@@ -56,6 +56,11 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
 .btn.d{flex:none;background:transparent;color:var(--st-no);border:1px solid var(--st-no);padding:8px 9px}
 .since{font-size:11px;color:var(--muted)}
 .card[data-s="archive"]{opacity:.75}
+.modes{display:flex;gap:6px;max-width:900px;margin:0 auto;padding:10px 14px 0}
+.mode{flex:1;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:10px;padding:8px;font:700 14px inherit;cursor:pointer}
+.mode.on{background:var(--fg);color:var(--bg)}
+.vbar{display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:10px}
+.vbar select{width:auto;font-size:13px;padding:6px}
 .hiddeninfo{font-size:12px;color:var(--muted);margin:-4px 0 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .hiddeninfo button{border:0;background:transparent;color:var(--accent);font:600 12px inherit;padding:0;cursor:pointer;text-decoration:underline}
 </style>
@@ -202,5 +207,6 @@ fetch("items.json?"+Date.now()).then(r=>r.json()).then(async d=>{
   render();setInterval(render,60000);
 }).catch(()=>{$("grid").replaceChildren(h("div","empty","Не вдалося завантажити список оголошень."))});
 </script>
+<script src="vinted.js"></script>
 </body>
 </html>
