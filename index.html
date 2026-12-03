@@ -200,7 +200,25 @@ function render(){
   $("qtext").textContent="У черзі: "+q1.length;
 }
 
-fetch("items.json?"+Date.now()).then(r=>r.json()).then(async d=>{
+/* Вхід за кодом: запитується один раз, на пристрої запам'ятовується. Зберігається лише SHA-256 від коду. */
+const GATE_HASH="4ee7ce0f4199592ab6656ca6d6368f6045481b65668764b5012bf7078b80bcb2";
+function gate(){return new Promise(res=>{
+  let ok=false;try{ok=localStorage.getItem("gate_ok")===GATE_HASH}catch(e){}
+  if(ok)return res();
+  const box=document.createElement("div");box.style.cssText="position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px;z-index:99";
+  const f=document.createElement("form");f.style.cssText="display:flex;flex-direction:column;gap:10px;width:100%;max-width:280px";
+  const t=document.createElement("div");t.textContent="Введіть код доступу";t.style.cssText="font-weight:700;text-align:center";
+  const inp=document.createElement("input");inp.type="password";inp.inputMode="numeric";inp.autocomplete="off";
+  const b=document.createElement("button");b.type="submit";b.textContent="Увійти";b.className="btn y";
+  const err=document.createElement("div");err.style.cssText="color:var(--st-no);font-size:13px;text-align:center;min-height:16px";
+  f.append(t,inp,b,err);box.append(f);document.body.append(box);inp.focus();
+  f.onsubmit=async e=>{e.preventDefault();
+    let hx="";try{const d=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(inp.value));
+      hx=[...new Uint8Array(d)].map(x=>x.toString(16).padStart(2,"0")).join("")}catch(x){}
+    if(hx===GATE_HASH){try{localStorage.setItem("gate_ok",GATE_HASH)}catch(x){}box.remove();res()}
+    else{err.textContent="Невірний код";inp.value="";inp.focus()}};
+});}
+gate().then(()=>fetch("items.json?"+Date.now())).then(r=>r.json()).then(async d=>{
   items=d;const st=await store.getAll(d.flatMap(i=>["s_"+i.id,"t_"+i.id]));
   items.forEach(i=>{i.status=st["s_"+i.id]||"new";i.sentAt=+st["t_"+i.id]||0;
     /* для вже надісланих до оновлення: відлік 2 днів починаємо з зараз */
