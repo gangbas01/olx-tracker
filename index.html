@@ -175,7 +175,9 @@ function descStore(id){try{return localStorage.getItem("d_"+id)||""}catch(e){ret
 function descSave(id,v){try{localStorage.setItem("d_"+id,v)}catch(e){}}
 function copyBtn(label,getText){const x=h("button","btn g",label);x.type="button";
   x.onclick=async()=>{try{await navigator.clipboard.writeText(getText());toast("Скопійовано")}catch(e){toast("Не вдалося скопіювати")}};return x}
-async function imgB64(url){try{const r=await fetch(url,{mode:"cors"});if(!r.ok)return null;const b=await r.blob();if(b.size>4e6)return null;
+async function fetchT(url,opts,ms){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);
+  try{return await fetch(url,{...opts,signal:c.signal})}finally{clearTimeout(t)}}
+async function imgB64(url){try{const r=await fetchT(url,{mode:"cors"},15000);if(!r.ok)return null;const b=await r.blob();if(b.size>4e6)return null;
   return await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result).split(",")[1]);fr.readAsDataURL(b)})}catch(e){return null}}
 /* Опис італійською через Gemini. Ключ зберігається лише в цьому браузері, у коді його немає. */
 async function genDesc(it){
@@ -189,7 +191,7 @@ async function genDesc(it){
   let r=null;
   for(const m of GEM_MODELS){ /* 404 = такої моделі немає, пробуємо наступну */
     for(let k=0;k<3;k++){ /* 503 = перевантаження, пробуємо ще раз через паузу */
-      r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contents:[{parts}]})});
+      r=await fetchT(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contents:[{parts}]})},40000);
       if(r.status!==503)break;
       await new Promise(res=>setTimeout(res,3000))}
     if(r.status!==404)break}
@@ -213,11 +215,11 @@ function photoPack(it){
   ta.oninput=()=>descSave(it.id,ta.value);
   const info=h("div","since","");
   const gb=h("button","btn g","Написати опис");gb.type="button";
-  gb.onclick=async()=>{gb.disabled=true;info.textContent="Пишу опис…";
+  gb.onclick=async()=>{gb.disabled=true;const t0=Date.now();info.textContent="Пишу опис…";const tick=setInterval(()=>{info.textContent="Пишу опис… "+Math.round((Date.now()-t0)/1000)+" с"},1000);
     try{const r=await genDesc(it);ta.value=r.text;descSave(it.id,r.text);
       info.textContent="Готово за "+r.sec.toFixed(1)+" с"+(r.photoUsed?" (з фото)":" (без фото)")}
-    catch(e){info.textContent="Помилка: "+e.message}
-    gb.disabled=false};
+    catch(e){info.textContent="Помилка: "+(e.name==="AbortError"?"Gemini не відповів за 40 с, спробуйте ще раз":e.message)}
+    clearInterval(tick);gb.disabled=false};
   const row0=h("div","row");row0.append(gb,copyBtn("Копіювати все",()=>[title,ta.value,tagStr].filter(Boolean).join("\n\n")));
   const r1=h("div","row");r1.append(copyBtn("Копіювати опис",()=>ta.value),copyBtn("Копіювати теги",()=>tagStr));
   const r2=h("div","row");r2.append(copyBtn("Копіювати назву",()=>title),copyBtn("Питання продавцю",()=>SELLER_MSG));
