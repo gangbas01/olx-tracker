@@ -66,6 +66,16 @@
       await Promise.all([worker(),worker(),worker(),worker()]);
     }catch(e){st.errors.push("перевірка: "+e)}
     st.progress="готово";st.done=true;
+    /* Повідомлення в Telegram після збору. Токен бота вводиться один раз у браузері і зберігається локально (не в коді). */
+    try{
+      const CHAT_ID="1028948011";
+      let tok="";try{tok=localStorage.getItem("tg_bot_token")||""}catch(e){}
+      if(!tok){tok=prompt("Токен бота Telegram (запам'ятається у цьому браузері):")||"";try{if(tok)localStorage.setItem("tg_bot_token",tok)}catch(e){}}
+      if(tok){
+        const msg="OLX збір завершено: нових оголошень "+st.items.length+(st.errors.length?", помилок "+st.errors.length:"");
+        await fetch("https://api.telegram.org/bot"+tok+"/sendMessage?chat_id="+CHAT_ID+"&text="+encodeURIComponent(msg));
+      }
+    }catch(e){st.errors.push("telegram: "+e)}
   })();
   return "збирач запущено";
 })();
