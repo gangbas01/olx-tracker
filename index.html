@@ -62,6 +62,10 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
 .gal{display:flex;gap:6px;overflow-x:auto}
 .gal img{width:120px;height:160px;object-fit:cover;border-radius:8px;display:block}
 .pack .since{color:var(--muted)}
+.calc summary{font-weight:700;cursor:pointer;padding:4px 0}
+.calc table{width:100%;border-collapse:collapse;font-size:12px}
+.calc td{padding:3px 4px;border-bottom:1px solid var(--line)}
+.calc td:last-child{text-align:right;white-space:nowrap}
 .since{font-size:11px;color:var(--muted)}
 .card[data-s="archive"]{opacity:.75}
 .modes{display:flex;gap:6px;max-width:900px;margin:0 auto;padding:10px 14px 0}
@@ -230,6 +234,22 @@ async function sharePhotos(it,photos){
     if(!navigator.canShare({files}))throw new Error("files");
     await navigator.share({files,title:it.title||""});
   }catch(e){if(e&&e.name==="AbortError")return;toast("Не вийшло пачкою, зберігайте по одному")}}
+/* Ціна для Vinted: короткий рядок, розгортання — таблиця з розрахунком */
+function calcBox(it){
+  let w=0;try{w=+localStorage.getItem("w_"+it.id)||0}catch(e){}
+  const weightG=w||PRICE_CFG.defaultG;
+  const c=priceCalc(it,weightG);
+  const bp=PRICE_CFG.bargainPct[catOf(it)]??PRICE_CFG.bargainDefaultPct;
+  const d=h("details","calc");
+  d.append(h("summary",null,"Ціна для Vinted: $"+c.totalUsd.toFixed(0)+" (≈ €"+c.totalEur.toFixed(0)+")"));
+  const t=h("table");
+  [["Собівартість (OLX + доставка до себе "+PRICE_CFG.npUah+" грн)","$"+c.costUsd.toFixed(1)],
+   ["Доставка в Італію ("+(w?"оцінка ":"за замовчуванням ")+weightG+" г + "+PRICE_CFG.safetyG+" г)","$"+c.shipUsd.toFixed(1)],
+   ["Твоя наценка","$"+c.markup],
+   ["Запас на торг "+bp+"%","+$"+(c.totalUsd-(c.costUsd+c.shipUsd+c.markup)).toFixed(1)],
+   ["Разом","$"+c.totalUsd.toFixed(1)+" / €"+c.totalEur.toFixed(1)]]
+  .forEach(([a,b])=>{const tr=h("tr");tr.append(h("td",null,a),h("td",null,b));t.append(tr)});
+  d.append(t);return d}
 function photoPack(it){
   const pk=h("div","pack");
   const br=BRANDS.find(x=>x.id===brandOf(it)),ct=CATS.find(x=>x.id===catOf(it));
@@ -247,7 +267,7 @@ function photoPack(it){
   const gb=h("button","btn g","Написати опис");gb.type="button";
   gb.onclick=async()=>{gb.disabled=true;const t0=Date.now();info.textContent="Пишу опис…";const tick=setInterval(()=>{info.textContent="Пишу опис… "+Math.round((Date.now()-t0)/1000)+" с"},1000);
     try{const r=await genDesc(it);ta.value=r.text;descSave(it.id,r.text);
-      info.textContent="Готово за "+r.sec.toFixed(1)+" с"+(r.photoUsed?" (з фото)":" (без фото)");calcEl.textContent=calcText(it)}
+      info.textContent="Готово за "+r.sec.toFixed(1)+" с"+(r.photoUsed?" (з фото)":" (без фото)");renderCalc()}
     catch(e){info.textContent="Помилка: "+(e.name==="AbortError"?"Gemini не відповів за 90 с, спробуйте ще раз":e.message)}
     clearInterval(tick);gb.disabled=false};
   const sb=h("button","btn g","Поділитися фото");sb.type="button";sb.onclick=()=>sharePhotos(it,photos);
@@ -258,7 +278,7 @@ function photoPack(it){
   const IT_CAT={jacket:"giacca",jeans:"jeans",tshirt:"maglietta",sweater:"felpa",shoes:"sneakers"};
   const q=encodeURIComponent([br&&br.name,ct&&IT_CAT[ct.id]].filter(Boolean).join(" "));
   const vl=h("a","lnk","Шукати на Vinted ↗");vl.href="https://www.vinted.it/catalog?search_text="+q;vl.target="_blank";vl.rel="noopener";
-  const calcEl=h("div","since",calcText(it));
+  const calcEl=h("div","calcwrap");const renderCalc=()=>calcEl.replaceChildren(calcBox(it));renderCalc();
   pk.append(gal,row0,info,calcEl,ta,r1,r2,vl);return pk}
 
 function card(it){
