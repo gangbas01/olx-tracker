@@ -194,7 +194,7 @@ async function genDesc(it){
       r=await fetchT(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contents:[{parts}]})},40000);
       if(r.status!==503)break;
       await new Promise(res=>setTimeout(res,3000))}
-    if(r.status!==404)break}
+    if(r.ok)break; /* 404/503/429 — пробуємо наступну модель */}
   if(!r.ok){let d="";try{const e=await r.json();d=(e.error&&e.error.message)||""}catch(x){}
     throw new Error("Gemini HTTP "+r.status+(d?": "+d.slice(0,160):""))}
   const j=await r.json();const txt=((j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts)||[]).map(p=>p.text||"").join("").trim();
