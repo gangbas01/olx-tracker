@@ -240,14 +240,15 @@ function calcBox(it){
   const weightG=w||PRICE_CFG.defaultG;
   const c=priceCalc(it,weightG);
   const bp=PRICE_CFG.bargainPct[catOf(it)]??PRICE_CFG.bargainDefaultPct;
+  const E=v=>"€"+(v*PRICE_CFG.eurPerUsd).toFixed(1); /* усе в євро */
   const d=h("details","calc");
-  d.append(h("summary",null,"Ціна для Vinted: $"+c.totalUsd.toFixed(0)+" (≈ €"+c.totalEur.toFixed(0)+")"));
+  d.append(h("summary",null,"Ціна для Vinted: €"+c.totalEur.toFixed(0)));
   const t=h("table");
-  [["Собівартість (OLX + доставка до себе "+PRICE_CFG.npUah+" грн)","$"+c.costUsd.toFixed(1)],
-   ["Доставка в Італію ("+(w?"оцінка ":"за замовчуванням ")+weightG+" г + "+PRICE_CFG.safetyG+" г)","$"+c.shipUsd.toFixed(1)],
-   ["Твоя наценка","$"+c.markup],
-   ["Запас на торг "+bp+"%","+$"+(c.totalUsd-(c.costUsd+c.shipUsd+c.markup)).toFixed(1)],
-   ["Разом","$"+c.totalUsd.toFixed(1)+" / €"+c.totalEur.toFixed(1)]]
+  [["Собівартість (OLX + доставка до себе "+PRICE_CFG.npUah+" грн)",E(c.costUsd)],
+   ["Доставка в Італію ("+(w?"оцінка ":"за замовчуванням ")+weightG+" г + "+PRICE_CFG.safetyG+" г)",E(c.shipUsd)],
+   ["Твоя наценка",E(c.markup)],
+   ["Запас на торг "+bp+"%","+"+E(c.totalUsd-(c.costUsd+c.shipUsd+c.markup))],
+   ["Разом",E(c.totalUsd)]]
   .forEach(([a,b])=>{const tr=h("tr");tr.append(h("td",null,a),h("td",null,b));t.append(tr)});
   d.append(t);return d}
 function photoPack(it){
