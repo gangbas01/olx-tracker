@@ -181,19 +181,20 @@ async function imgB64(url){try{const r=await fetchT(url,{mode:"cors"},15000);if(
   return await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result).split(",")[1]);fr.readAsDataURL(b)})}catch(e){return null}}
 /* Розрахунок ціни для Vinted: собівартість (OLX, грн → $) + доставка (вага × $/кг, з запасом) + фіксована наценка на категорію. Курси і суми можна змінити тут. */
 /* Курс НБУ на 2.12.2026: $1 = 45,12 грн, €1 = 49,25 грн. npUah — середня вартість доставки Новою поштою до себе на одну річ. */
-const PRICE_CFG={uahPerUsd:45.12,eurPerUsd:0.916,npUah:220,usdPerKg:11.5,safetyG:150,defaultG:400,defaultMarkup:10,
+const PRICE_CFG={uahPerUsd:45.12,eurPerUsd:0.916,npUah:220,bargainPct:{jacket:20},bargainDefaultPct:15,usdPerKg:11.5,safetyG:150,defaultG:400,defaultMarkup:10,
   markupUsd:{jacket:15,tshirt:7,sweater:10,jeans:8,shoes:15}};
 function priceCalc(it,weightG){
   const costUsd=((it.price||0)+PRICE_CFG.npUah)/PRICE_CFG.uahPerUsd;
   const shipUsd=((weightG+PRICE_CFG.safetyG)/1000)*PRICE_CFG.usdPerKg;
   const markup=PRICE_CFG.markupUsd[catOf(it)]??PRICE_CFG.defaultMarkup;
-  const totalUsd=costUsd+shipUsd+markup;
+  const bargain=(PRICE_CFG.bargainPct[catOf(it)]??PRICE_CFG.bargainDefaultPct)/100; /* запас на торг: куртки 20%, решта 15% */
+  const totalUsd=(costUsd+shipUsd+markup)*(1+bargain);
   return {costUsd,shipUsd,markup,totalUsd,totalEur:totalUsd*PRICE_CFG.eurPerUsd}}
 function calcText(it){
   let w=0;try{w=+localStorage.getItem("w_"+it.id)||0}catch(e){}
   const weightG=w||PRICE_CFG.defaultG;
   const c=priceCalc(it,weightG);
-  return "Ціна для Vinted: $"+c.totalUsd.toFixed(0)+" (≈ €"+c.totalEur.toFixed(0)+"). Собівартість $"+c.costUsd.toFixed(1)+" (OLX + доставка до себе "+PRICE_CFG.npUah+" грн) + доставка в Італію $"+c.shipUsd.toFixed(1)+" (вага "+(w?"за фото ":"за замовчуванням ")+weightG+" г + "+PRICE_CFG.safetyG+" г запасу) + твоя наценка $"+c.markup}
+  return "Ціна для Vinted: $"+c.totalUsd.toFixed(0)+" (≈ €"+c.totalEur.toFixed(0)+"). Собівартість $"+c.costUsd.toFixed(1)+" (OLX + доставка до себе "+PRICE_CFG.npUah+" грн) + доставка в Італію $"+c.shipUsd.toFixed(1)+" + запас на торг "+Math.round(((PRICE_CFG.bargainPct[catOf(it)]??PRICE_CFG.bargainDefaultPct))*1)+"% (вага "+(w?"за фото ":"за замовчуванням ")+weightG+" г + "+PRICE_CFG.safetyG+" г запасу) + твоя наценка $"+c.markup}
 /* Опис італійською через Gemini. Ключ зберігається лише в цьому браузері, у коді його немає. */
 async function genDesc(it){
   const key=gemKey();if(!key)throw new Error("немає ключа Gemini у фільтрах");
