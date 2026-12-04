@@ -204,7 +204,7 @@ async function genDesc(it){
   const key=gemKey();if(!key)throw new Error("немає ключа Gemini у фільтрах");
   const t0=Date.now();
   const br=BRANDS.find(x=>x.id===brandOf(it)),ct=CATS.find(x=>x.id===catOf(it));
-  const prompt=`Scrivi un annuncio in italiano per Vinted per questo capo di seconda mano: un titolo breve e una descrizione di 3-5 frasi. Dati: marca ${br?br.name:"non nota"}, categoria ${ct?ct.name:"non nota"}, taglia ${(it.sizes||[])[0]||"non nota"}, titolo originale: "${it.title}". Descrivi solo ciò che si vede nella foto o risulta dai dati, senza inventare materiali o condizioni. Usa, dove si adatta, parole come vintage, archivio, Y2K, old money, outdoor, Gore-Tex, streetwear. Non scrivere prezzi. Chiudi con 10-14 hashtag. Rispondi solo con il testo dell'annuncio.`;
+  const prompt=`Scrivi un annuncio in italiano per Vinted per questo capo di seconda mano: formato: prima riga solo il titolo breve (massimo 60 caratteri), poi una riga vuota, poi una descrizione di 3-5 frasi seguita dagli hashtag. Dati: marca ${br?br.name:"non nota"}, categoria ${ct?ct.name:"non nota"}, taglia ${(it.sizes||[])[0]||"non nota"}, titolo originale: "${it.title}". Descrivi solo ciò che si vede nella foto o risulta dai dati, senza inventare materiali o condizioni. Usa, dove si adatta, parole come vintage, archivio, Y2K, old money, outdoor, Gore-Tex, streetwear. Non scrivere prezzi. Chiudi con 10-14 hashtag. Rispondi solo con il testo dell'annuncio.`;
   const b64=it.photo?await imgB64(it.photo):null;
   const img=b64?[{inline_data:{mime_type:"image/jpeg",data:b64}}]:[];
   const text=await gemCall(key,[{text:prompt},...img]);
@@ -277,14 +277,18 @@ function photoPack(it){
     clearInterval(tick);gb.disabled=false};
   const sb=h("button","btn g","Поділитися фото");sb.type="button";sb.onclick=()=>sharePhotos(it,photos);
   const row0=h("div","row");row0.append(gb,sb,copyBtn("Копіювати все",()=>[title,ta.value,tagStr].filter(Boolean).join("\n\n")));
-  const r1=h("div","row");r1.append(copyBtn("Копіювати опис",()=>ta.value),copyBtn("Копіювати теги",()=>tagStr));
-  const r2=h("div","row");r2.append(copyBtn("Копіювати назву",()=>title),copyBtn("Питання продавцю",()=>SELLER_MSG));
+  /* Назва — перший рядок тексту; опис — решта, з хештегами */
+  const firstLine=t=>(t.split("\n").find(x=>x.trim())||"").trim();
+  const restText=t=>{const lines=t.split("\n");const i=lines.findIndex(x=>x.trim());const body=lines.slice(i+1).join("\n").trim();
+    return /#/.test(body)?body:(body+"\n\n"+tagStr).trim()};
+  const r1=h("div","row");r1.append(copyBtn("Копіювати назву",()=>firstLine(ta.value)||title),copyBtn("Копіювати опис",()=>restText(ta.value)));
+  const r2=h("div","row");
   /* Пошук на Vinted по-італійськи: бренд + тип вещі італійською */
   const IT_CAT={jacket:"giacca",jeans:"jeans",tshirt:"maglietta",sweater:"felpa",shoes:"sneakers"};
   const q=encodeURIComponent([br&&br.name,ct&&IT_CAT[ct.id]].filter(Boolean).join(" "));
   const vl=h("a","lnk","Шукати на Vinted ↗");vl.href="https://www.vinted.it/catalog?search_text="+q;vl.target="_blank";vl.rel="noopener";
   const calcEl=h("div","calcwrap");const renderCalc=()=>calcEl.replaceChildren(calcBox(it));renderCalc();
-  pk.append(gal,row0,info,calcEl,ta,r1,r2,vl);return pk}
+  pk.append(gal,row0,info,calcEl,ta,r1,vl);return pk}
 
 function card(it){
   const s=it.status||"new",[lbl,c]=isArch(it)?ST.archive:(ST[s]||ST.new);
