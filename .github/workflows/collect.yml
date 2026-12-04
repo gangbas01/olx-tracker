@@ -1,8 +1,6 @@
 name: Збір OLX (сервер)
 on:
-  schedule:
-    - cron: "17 */3 * * *"
-  workflow_dispatch:
+  workflow_dispatch:  # розклад вимкнено: OLX блокує запити з серверів (403)
 permissions:
   contents: write
 concurrency:
