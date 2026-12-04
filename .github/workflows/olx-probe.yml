@@ -1,0 +1,12 @@
+name: OLX probe (проверка доступа)
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Запрос к API OLX
+        run: |
+          code=$(curl -s -o /tmp/olx.json -w "%{http_code}" -A "Mozilla/5.0" -H "Accept: application/json" "https://www.olx.ua/api/v1/offers/?offset=0&limit=5&query=mammut&sort_by=created_at:desc")
+          echo "HTTP $code"
+          head -c 300 /tmp/olx.json || true
