@@ -169,7 +169,7 @@ function toast(t,undo){document.querySelectorAll(".toast").forEach(x=>x.remove()
 
 /* Пакет для Vinted (вкладка «Підтвердити фото»): усі фото, опис італійською (Gemini), копіювання, пошук на Vinted, питання продавцю. Ціну не рахуємо. */
 const SELLER_MSG="Добрий день! Чи можна використати ваше фото цього оголошення для мого продажу? Дякую!";
-const GEM_MODELS=["gemini-flash-latest","gemini-2.5-flash","gemini-2.0-flash"];
+const GEM_MODELS=["gemini-flash-lite-latest","gemini-flash-latest","gemini-2.5-flash","gemini-2.0-flash"]; /* найлегша першою: швидша */
 function gemKey(){try{return localStorage.getItem("gemkey")||""}catch(e){return""}}
 function descStore(id){try{return localStorage.getItem("d_"+id)||""}catch(e){return""}}
 function descSave(id,v){try{localStorage.setItem("d_"+id,v)}catch(e){}}
