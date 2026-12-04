@@ -200,6 +200,16 @@ async function genDesc(it){
   const j=await r.json();const txt=((j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts)||[]).map(p=>p.text||"").join("").trim();
   if(!txt)throw new Error("порожня відповідь");
   return {text:txt,sec:(Date.now()-t0)/1000,photoUsed:!!b64}}
+/* Поділитися фото пачкою: системне меню телефона, звідти «Зберегти в галерею». Якщо не виходить — повідомляємо. */
+async function sharePhotos(it,photos){
+  if(!navigator.share||!navigator.canShare){toast("Цей телефон не вміє ділитися фото, зберігайте по одному");return}
+  try{
+    const files=[];
+    for(let i=0;i<photos.length;i++){const r=await fetchT(photos[i],{mode:"cors"},15000);if(!r.ok)throw new Error("http");
+      const b=await r.blob();files.push(new File([b],it.id+"_"+(i+1)+".jpg",{type:b.type||"image/jpeg"}))}
+    if(!navigator.canShare({files}))throw new Error("files");
+    await navigator.share({files,title:it.title||""});
+  }catch(e){if(e&&e.name==="AbortError")return;toast("Не вийшло пачкою, зберігайте по одному")}}
 function photoPack(it){
   const pk=h("div","pack");
   const br=BRANDS.find(x=>x.id===brandOf(it)),ct=CATS.find(x=>x.id===catOf(it));
@@ -220,7 +230,8 @@ function photoPack(it){
       info.textContent="Готово за "+r.sec.toFixed(1)+" с"+(r.photoUsed?" (з фото)":" (без фото)")}
     catch(e){info.textContent="Помилка: "+(e.name==="AbortError"?"Gemini не відповів за 40 с, спробуйте ще раз":e.message)}
     clearInterval(tick);gb.disabled=false};
-  const row0=h("div","row");row0.append(gb,copyBtn("Копіювати все",()=>[title,ta.value,tagStr].filter(Boolean).join("\n\n")));
+  const sb=h("button","btn g","Поділитися фото");sb.type="button";sb.onclick=()=>sharePhotos(it,photos);
+  const row0=h("div","row");row0.append(gb,sb,copyBtn("Копіювати все",()=>[title,ta.value,tagStr].filter(Boolean).join("\n\n")));
   const r1=h("div","row");r1.append(copyBtn("Копіювати опис",()=>ta.value),copyBtn("Копіювати теги",()=>tagStr));
   const r2=h("div","row");r2.append(copyBtn("Копіювати назву",()=>title),copyBtn("Питання продавцю",()=>SELLER_MSG));
   /* Пошук на Vinted по-італійськи: бренд + тип вещі італійською */
