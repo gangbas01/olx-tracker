@@ -204,26 +204,30 @@ async function genDesc(it){
   const key=gemKey();if(!key)throw new Error("немає ключа Gemini у фільтрах");
   const t0=Date.now();
   const br=BRANDS.find(x=>x.id===brandOf(it)),ct=CATS.find(x=>x.id===catOf(it));
-  const prompt=`Scrivi un annuncio in italiano per Vinted per questo capo di seconda mano: un titolo breve e una descrizione di 3-5 frasi. Dati: marca ${br?br.name:"non nota"}, categoria ${ct?ct.name:"non nota"}, taglia ${(it.sizes||[])[0]||"non nota"}, titolo originale: "${it.title}". Descrivi solo ciò che si vede nella foto o risulta dai dati, senza inventare materiali o condizioni. Usa, dove si adatta, parole come vintage, archivio, Y2K, old money, outdoor, Gore-Tex, streetwear. Non scrivere prezzi. Chiudi con 10-14 hashtag. Rispondi solo con il testo dell'annuncio. Poi, su una riga a parte, scrivi PESO_G: seguito dal peso stimato del capo in grammi (solo il numero).`;
-  const parts=[{text:prompt}];
+  const prompt=`Scrivi un annuncio in italiano per Vinted per questo capo di seconda mano: un titolo breve e una descrizione di 3-5 frasi. Dati: marca ${br?br.name:"non nota"}, categoria ${ct?ct.name:"non nota"}, taglia ${(it.sizes||[])[0]||"non nota"}, titolo originale: "${it.title}". Descrivi solo ciò che si vede nella foto o risulta dai dati, senza inventare materiali o condizioni. Usa, dove si adatta, parole come vintage, archivio, Y2K, old money, outdoor, Gore-Tex, streetwear. Non scrivere prezzi. Chiudi con 10-14 hashtag. Rispondi solo con il testo dell'annuncio.`;
   const b64=it.photo?await imgB64(it.photo):null;
-  if(b64)parts.push({inline_data:{mime_type:"image/jpeg",data:b64}});
+  const img=b64?[{inline_data:{mime_type:"image/jpeg",data:b64}}]:[];
+  const text=await gemCall(key,[{text:prompt},...img]);
+  /* Вага — окремим коротким запитом: лише число */
+  let weight=null;
+  try{const wt=await gemCall(key,[{text:"Quanto pesa questo capo di abbigliamento, in grammi? Rispondi solo con un numero intero, senza unità di misura."},...img]);
+    const m=/(\d{2,4})/.exec(wt);if(m)weight=+m[1]}catch(e){}
+  if(weight)try{localStorage.setItem("w_"+it.id,String(weight))}catch(e){}
+  return {text,sec:(Date.now()-t0)/1000,photoUsed:!!b64,weight}}
+/* Один запит до Gemini з перебором моделей (404/503/429 — наступна модель) */
+async function gemCall(key,parts){
   let r=null;
-  for(const m of GEM_MODELS){ /* 404 = такої моделі немає, пробуємо наступну */
+  for(const m of GEM_MODELS){
     for(let k=0;k<3;k++){ /* 503 = перевантаження, пробуємо ще раз через паузу */
       r=await fetchT(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contents:[{parts}]})},90000);
       if(r.status!==503)break;
       await new Promise(res=>setTimeout(res,3000))}
-    if(r.ok)break; /* 404/503/429 — пробуємо наступну модель */}
+    if(r.ok)break;}
   if(!r.ok){let d="";try{const e=await r.json();d=(e.error&&e.error.message)||""}catch(x){}
     throw new Error("Gemini HTTP "+r.status+(d?": "+d.slice(0,160):""))}
   const j=await r.json();const txt=((j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts)||[]).map(p=>p.text||"").join("").trim();
   if(!txt)throw new Error("порожня відповідь");
-  const wm=/PESO_G:\s*(\d+)/i.exec(txt);
-  const text=txt.replace(/PESO_G:.*$/im,"").trim();
-  const weight=wm?+wm[1]:null;
-  if(weight)try{localStorage.setItem("w_"+it.id,String(weight))}catch(e){}
-  return {text,sec:(Date.now()-t0)/1000,photoUsed:!!b64,weight}}
+  return txt}
 /* Поділитися фото пачкою: системне меню телефона, звідти «Зберегти в галерею». Якщо не виходить — повідомляємо. */
 async function sharePhotos(it,photos){
   if(!navigator.share||!navigator.canShare){toast("Цей телефон не вміє ділитися фото, зберігайте по одному");return}
