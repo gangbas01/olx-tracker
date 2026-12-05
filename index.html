@@ -9,17 +9,19 @@
 <script src="rules.js"></script>
 <style>
 :root{
-  --bg:var(--tg-theme-bg-color,#f3f5f4); --surface:var(--tg-theme-secondary-bg-color,#ffffff);
-  --fg:var(--tg-theme-text-color,#14211d); --muted:var(--tg-theme-hint-color,#5d6b66);
-  --line:rgba(127,127,127,.25); --accent:var(--tg-theme-button-color,#0f7a63); --accent-fg:var(--tg-theme-button-text-color,#fff);
-  --st-new:#8a958f; --st-wait:#d79b12; --st-reply:#2f6fe0; --st-yes:#1f9d55; --st-no:#d1453b; --st-arch:#7a6a9c; --st-photo:#2f6fe0;
+  /* Темна тема з фіолетовим акцентом (тема Telegram не перекриває) */
+  --bg:#0f0f14; --surface:#1a1a23; --surface2:#23232f;
+  --fg:#ececf3; --muted:#9a98ad;
+  --line:rgba(255,255,255,.10); --accent:#8b5cf6; --accent-fg:#fff; --accent-soft:rgba(139,92,246,.16);
+  --st-new:#7d7a90; --st-wait:#e0a526; --st-reply:#5b8def; --st-yes:#22b07d; --st-no:#ef5b5b; --st-arch:#a78bfa; --st-photo:#5b8def;
+  color-scheme:dark;
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 .wrap{padding:12px 14px 90px;max-width:900px;margin:0 auto}
 .chips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px}
 .chip{flex:none;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:999px;padding:6px 11px;font:600 13px inherit;display:flex;gap:6px;align-items:center}
-.chip[aria-pressed="true"]{background:var(--fg);color:var(--bg)}
+.chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
 .chip i{width:8px;height:8px;border-radius:50%}
 .chip b{font-weight:500;opacity:.7}
 details{background:var(--surface);border-radius:12px;margin-bottom:12px}
@@ -27,12 +29,12 @@ summary{padding:11px 13px;font-weight:700;cursor:pointer}
 .fgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 13px 13px}
 .fgrid .wide{grid-column:1/-1}
 label{display:flex;flex-direction:column;gap:3px;font-size:12px;font-weight:700;color:var(--muted)}
-input,select{font:15px inherit;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg);width:100%;min-width:0}
+input,select{font:15px inherit;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--surface2);color:var(--fg);width:100%;min-width:0}
 .pr{display:flex;gap:6px}
 .variants{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:5px;font-size:12px;color:var(--muted);align-items:center}
 .variants span{border:1px dashed var(--accent);border-radius:6px;padding:2px 7px;color:var(--fg)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
-.card{background:var(--surface);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;border-top:4px solid var(--c)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;border-top:4px solid var(--c)}
 .card[data-s="reply"]{box-shadow:0 0 0 2px var(--st-reply)}
 .card[data-s="no"],.card[data-s="photo_no"]{opacity:.6}
 .ph{aspect-ratio:3/4;background:var(--line);position:relative;display:grid;place-items:center;color:var(--muted);font-size:34px;font-weight:800}
@@ -44,19 +46,19 @@ input,select{font:15px inherit;padding:8px;border-radius:8px;border:1px solid va
 .tags{font-size:11px;color:var(--muted)}
 .act{display:flex;gap:5px;margin-top:auto}
 .btn{flex:1;border:0;border-radius:8px;padding:8px 6px;font:700 13px inherit;background:var(--accent);color:var(--accent-fg);cursor:pointer}
-.btn.g{background:transparent;color:var(--fg);border:1px solid var(--line)}
+.btn.g{background:var(--surface2);color:var(--fg);border:1px solid var(--line)}
 .btn.y{background:var(--st-yes);color:#fff}.btn.n{background:var(--st-no);color:#fff}
 a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
 .empty{grid-column:1/-1;text-align:center;color:var(--muted);padding:30px}
 .queue{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center}
 .queue[hidden]{display:none}
 .queue span{flex:1;font-size:13px;font-weight:600}
-.toast{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:8px 14px;border-radius:999px;font-size:13px;display:flex;gap:10px;align-items:center;white-space:nowrap}
-.toast .undo{border:0;background:transparent;color:var(--bg);font:700 13px inherit;text-decoration:underline;cursor:pointer;padding:0}
+.toast{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);background:var(--accent);color:var(--accent-fg);padding:8px 14px;border-radius:999px;font-size:13px;display:flex;gap:10px;align-items:center;white-space:nowrap}
+.toast .undo{border:0;background:transparent;color:var(--accent-fg);font:700 13px inherit;text-decoration:underline;cursor:pointer;padding:0}
 .btn.d{flex:none;background:transparent;color:var(--st-no);border:1px solid var(--st-no);padding:8px 9px}
 .pack{display:grid;gap:8px;font-size:13px}
 .pack img{width:100%;border-radius:8px;display:block}
-.pack textarea{width:100%;box-sizing:border-box;font:inherit;border:1px solid var(--line);border-radius:8px;padding:6px;background:var(--surface);color:var(--fg)}
+.pack textarea{width:100%;box-sizing:border-box;font:inherit;border:1px solid var(--line);border-radius:8px;padding:6px;background:var(--surface2);color:var(--fg)}
 .pack .row{display:flex;gap:6px;flex-wrap:wrap}
 .pack .row .btn{flex:1 1 40%}
 .gal{display:flex;gap:6px;overflow-x:auto}
@@ -70,11 +72,13 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
 .card[data-s="archive"]{opacity:.75}
 .modes{display:flex;gap:6px;max-width:900px;margin:0 auto;padding:10px 14px 0}
 .mode{flex:1;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:10px;padding:8px;font:700 14px inherit;cursor:pointer}
-.mode.on{background:var(--fg);color:var(--bg)}
+.mode.on{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
 .vbar{display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:10px}
 .vbar select{width:auto;font-size:13px;padding:6px}
 .hiddeninfo{font-size:12px;color:var(--muted);margin:-4px 0 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .hiddeninfo button{border:0;background:transparent;color:var(--accent);font:600 12px inherit;padding:0;cursor:pointer;text-decoration:underline}
+.pack .row.main .btn{padding:11px 6px;font-size:14px;background:var(--accent);color:var(--accent-fg);border:0}
+.btn:active{filter:brightness(.9)}
 </style>
 </head>
 <body>
@@ -288,7 +292,9 @@ function photoPack(it){
   const q=encodeURIComponent([br&&br.name,ct&&IT_CAT[ct.id]].filter(Boolean).join(" "));
   const vl=h("a","lnk","Шукати на Vinted ↗");vl.href="https://www.vinted.it/catalog?search_text="+q;vl.target="_blank";vl.rel="noopener";
   const calcEl=h("div","calcwrap");const renderCalc=()=>calcEl.replaceChildren(calcBox(it));renderCalc();
-  pk.append(gal,row0,info,calcEl,ta,r1,vl);return pk}
+  /* Головне зверху: фото, потім «Копіювати назву / опис», далі решта */
+  r1.classList.add("main");
+  pk.append(gal,r1,row0,info,ta,calcEl,vl);return pk}
 
 function card(it){
   const s=it.status||"new",[lbl,c]=isArch(it)?ST.archive:(ST[s]||ST.new);
@@ -356,7 +362,7 @@ function gate(){return new Promise(res=>{
   const f=document.createElement("form");f.style.cssText="display:flex;flex-direction:column;gap:10px;width:100%;max-width:280px";
   const t=document.createElement("div");t.textContent="Введіть код доступу";t.style.cssText="font-weight:700;text-align:center";
   const inp=document.createElement("input");inp.type="password";inp.inputMode="numeric";inp.autocomplete="off";
-  const b=document.createElement("button");b.type="submit";b.textContent="Увійти";b.className="btn y";
+  const b=document.createElement("button");b.type="submit";b.textContent="Увійти";b.className="btn";
   const err=document.createElement("div");err.style.cssText="color:var(--st-no);font-size:13px;text-align:center;min-height:16px";
   f.append(t,inp,b,err);box.append(f);document.body.append(box);inp.focus();
   f.onsubmit=async e=>{e.preventDefault();
