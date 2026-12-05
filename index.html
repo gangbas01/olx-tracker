@@ -310,6 +310,8 @@ function card(it){
   if(s==="wait"||s==="reply"){btn("Так, є","y",()=>setS(it,"yes"));btn("Ні","n",()=>setS(it,"no"))}
   /* «Підтвердити фото»: продавець сказав, що є; про фото питаєте самі, тут лише відмічаєте відповідь */
   if(s==="yes"||s==="q2"||s==="ask2"){btn("Фото можна","y",()=>setS(it,"photo_ok"));btn("Не можна","n",()=>setS(it,"photo_no"));btn("↺","g",()=>setS(it,"wait"))}
+  /* Помилково потрапило в «Підтвердити фото»: одним натиском повертаємо в чергу з питанням «чи є в наявності» */
+  if(s==="yes"||s==="q2"||s==="ask2")btn("Спитати, чи є в наявності","",()=>setS(it,"q1"));
   if(s==="no"||s==="photo_no"||s==="photo_ok")btn("↺","g",()=>setS(it,"new"));
   if(s==="new"||s==="no"||s==="photo_no"||isArch(it))btn("Видалити","d",()=>del(it));
   if(act.children.length)b.append(act);
