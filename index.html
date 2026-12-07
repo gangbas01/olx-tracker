@@ -316,7 +316,11 @@ let VITEMS=[];
 const wOf=it=>{try{return +localStorage.getItem("w_"+it.id)||0}catch(e){return 0}};
 /* Ціна продажу для торгу: вписана вручну, інакше рекомендована ціна для Vinted (як у «Ціна для Vinted»). */
 function saleOf(it){let v=0;try{v=+localStorage.getItem("sp_"+it.id)||0}catch(e){}
-  return v?{eur:v,src:"ваша ціна"}:{eur:priceCalc(it,wOf(it)||PRICE_CFG.defaultG).totalEur,src:"рекомендована ціна"}}
+  if(v)return {eur:v,src:"ваша ціна"};
+  /* Запасне джерело: ринкова ціна оголошень з відкритих агрегаторів (rules.js), якщо для бренду є. */
+  const mp=marketPrice(brandOf(it));
+  if(mp)return {eur:mp.eur,src:"ринкова ціна оголошень, не продажів",market:mp};
+  return {eur:priceCalc(it,wOf(it)||PRICE_CFG.defaultG).totalEur,src:"рекомендована ціна"}}
 const r50=x=>Math.floor(x/50)*50;
 function torgBox(it){
   const d=h("details","torg"),sm=h("summary"),box=h("div","in");d.append(sm,box);
@@ -334,6 +338,9 @@ function torgBox(it){
     else if(mx>=p*0.6){offer=r50(mx);verdict=h("div",null,"Дорожче за максимум на "+(p-mx).toLocaleString("uk-UA")+" ₴. Запропонуйте "+offer.toLocaleString("uk-UA")+" ₴.")}
     else verdict=h("div","bad","Невигідно навіть з торгом: продавцю довелося б скинути більше 40%.");
     out.append(l1,verdict);
+    if(s.market){const m=s.market,note=h("details","since"),ns=h("summary",null,"▸ ринкова ціна оголошень, не продажів");
+      note.append(ns,h("div",null,m.what+": €"+m.eur+(m.lo?" (середня половина €"+m.lo+"–"+m.hi+")":"")+", "+m.n+" оголошень. Джерело: "+m.src.name+", "+m.src.date+". Реальні продажі зазвичай нижчі через торг — впишіть свою ціну, якщо знаєте точніше."));
+      out.append(note)}
     if(offer>0){phrase.dataset.t="Добрий день! Ще актуально? Чи можлива ціна "+offer+" грн? Можу оплатити сьогодні.";phrase.textContent="«"+phrase.dataset.t+"»";cp.hidden=false}};
   inp.onchange=()=>{try{const v=+inp.value;if(v>0)localStorage.setItem("sp_"+it.id,String(v));else localStorage.removeItem("sp_"+it.id)}catch(e){}upd()};
   box.append(lab,out,phrase,cp);upd();return d}
