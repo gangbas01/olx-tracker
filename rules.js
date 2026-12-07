@@ -36,54 +36,57 @@ const KW={
 };
 /* Варіант товару: {n: назва, kw: групи слів (у назві має бути хоч одне слово з КОЖНОЇ групи), max: стеля ціни ₴}.
    Перевіряється перший варіант, під який підходять слова; ціна має бути не вище його max.
-   v — як бренд пишуть у назві (латиниця + кирилиця). not — слова, з якими оголошення не беремо. */
+   v — як бренд пишуть у назві (латиниця + кирилиця, а також типові помилки й транслітерація: Margela, Стонік, Peak Perfomance).
+   q — додаткові пошукові запити на OLX (помилки й транслітерація): там менше конкурентів і нижчі ціни.
+   not — слова, з якими оголошення не беремо. */
 const NO_GEAR=KW.shoes.concat(KW.gear);
 const ALWAYS_NOT=KW.hats.concat(KW.kids); /* шапки і дитяче — ні в якому бренді */
 const BRANDS=[
- {id:"haglofs",name:"Haglöfs",v:["Haglöfs","Haglofs","Hagloefs","Haglof","Хаглофс","Хагльофс","Хаглёфс","Хаглефс"],not:NO_GEAR,
+ {id:"haglofs",name:"Haglöfs",v:["Haglöfs","Haglofs","Hagloefs","Haglof","Хаглофс","Хагльофс","Хаглёфс","Хаглефс"],q:["Haglofs"],not:NO_GEAR,
   want:[{n:"мікропуховики",kw:[KW.microdown],max:1500}]},
  {id:"ortovox",name:"Ortovox",v:["Ortovox","Orto vox","Ортовокс","Ортовох"],not:NO_GEAR,
   want:[{n:"одяг",kw:[KW.clothing],max:2000}]},
- {id:"margiela",name:"Maison Margiela",v:["Maison Margiela","Margiela","MM6","Мейсон Маржела","Мейсон Марджела","Мезон Маржела","Маржела","Марджела"],
+ {id:"margiela",name:"Maison Margiela",v:["Maison Margiela","Margiela","MM6","Мейсон Маржела","Мейсон Марджела","Мезон Маржела","Маржела","Марджела","Margela","Margelia","Margiella","Маргела","Марджелла"],q:["Margiela","Маржела","Margela","Margelia"],not:["розпив*","распив*","парфум*","парфюм*","духи","туалетн*","perfume*","fragrance*","parfum*","eau","edt","edp","пробник*","відливант*","отливант*","мл","ml"], /* Replica — це ще й парфуми */
+  
   want:[{n:"Replica, Gats",kw:[["replica","реплік*","реплик*","gats","gat","гатс","гац","ґатс"]],max:2200}]},
- {id:"fredperry",name:"Fred Perry",v:["Fred Perry","Fredperry","Фред Перрі","Фред Перри","Фред Пері","Фред Пери"],not:NO_GEAR,
+ {id:"fredperry",name:"Fred Perry",v:["Fred Perry","Fredperry","Фред Перрі","Фред Перри","Фред Пері","Фред Пери","Fred Pery","Fred Perri"],q:["Fred Pery"],not:NO_GEAR,
   want:[{n:"олімпійки з лампасами",kw:[KW.track,KW.tape],max:1200},{n:"базові футболки",kw:[KW.tee],max:500}]},
  {id:"prada",name:"Prada",v:["Prada","Прада"],
   want:[{n:"чоловічі нейлонові сумки",kw:[KW.bag,KW.nylon,KW.men],max:5000},{n:"кросівки America's Cup",kw:[KW.cup],max:2000}]},
  {id:"rab",name:"Rab",v:["Rab","Рэб","Реб","Раб"],not:NO_GEAR,
   want:[{n:"куртки, штани, outdoor",kw:[KW.outdoor],max:1500}]},
- {id:"patagonia",name:"Patagonia",v:["Patagonia","Патагонія","Патагония"],not:NO_GEAR,
+ {id:"patagonia",name:"Patagonia",v:["Patagonia","Патагонія","Патагония","Patagoniya","Патагонья"],q:["Патагония"],not:NO_GEAR,
   want:[{n:"мікропуховики",kw:[KW.microdown.concat(["nano*"])],max:1500}]},
- {id:"peak",name:"Peak Performance",v:["Peak Performance","Peakperformance","Пік Перформанс","Пик Перформанс","Пік Перфоманс","Пик Перфоманс"],not:NO_GEAR,
+ {id:"peak",name:"Peak Performance",v:["Peak Performance","Peakperformance","Пік Перформанс","Пик Перформанс","Пік Перфоманс","Пик Перфоманс","Peak Perfomance","Пик Перфоменс","Пік Перфоменс"],q:["Peak Perfomance"],not:NO_GEAR,
   want:[{n:"мікропуховики",kw:[KW.microdown],max:2000},{n:"гірськолижні куртки",kw:[KW.jacket.concat(KW.ski)],max:2000}]},
- {id:"icebreaker",name:"Icebreaker",v:["Icebreaker","Ice breaker","Айсбрейкер","Айсбрекер"],not:NO_GEAR,
+ {id:"icebreaker",name:"Icebreaker",v:["Icebreaker","Ice breaker","Айсбрейкер","Айсбрекер","Icebraker","Ice-breaker"],q:["Icebraker"],not:NO_GEAR,
   want:[{n:"чоловічі футболки",kw:[KW.men,KW.tee],max:400},{n:"чоловіча термобілизна",kw:[KW.men,KW.thermo],max:700},
         {n:"чоловічі кофти",kw:[KW.men,KW.kofta],max:1000},{n:"чоловічі куртки, штани",kw:[KW.men,KW.jacket.concat(KW.pants)],max:1500}]},
- {id:"stone",name:"Stone Island",v:["Stone Island","Stoneisland","Стон Айленд","Стоун Айленд","Стон Айланд","Стоун Айланд"],not:NO_GEAR,
+ {id:"stone",name:"Stone Island",v:["Stone Island","Stoneisland","Стон Айленд","Стоун Айленд","Стон Айланд","Стоун Айланд","Стонік","Стоник","Stone Islnd"],q:["Стонік","Stoneisland"],not:NO_GEAR,
   want:[{n:"светри",kw:[KW.sweater],max:2000}]},
  {id:"dale",name:"Dale of Norway",v:["Dale of Norway","Dale","Дейл оф Норвей","Дейл"],not:NO_GEAR,
   want:[{n:"светри, кофти",kw:[KW.kofta],max:1500}]},
- {id:"barbour",name:"Barbour",v:["Barbour","Барбур","Барбор"],not:NO_GEAR,
+ {id:"barbour",name:"Barbour",v:["Barbour","Барбур","Барбор","Barbur"],q:["Barbur"],not:NO_GEAR,
   want:[{n:"вовняні речі",kw:[KW.wool],max:1000}]},
- {id:"arcteryx",name:"Arc'teryx",v:["Arc'teryx","Arcteryx","Arc teryx","Arc’teryx","Артерикс","Артерікс","Арктерикс","Арктерікс"],not:NO_GEAR.concat(KW.fake),manySizesFake:true,
+ {id:"arcteryx",name:"Arc'teryx",v:["Arc'teryx","Arcteryx","Arc teryx","Arc’teryx","Артерикс","Артерікс","Арктерикс","Арктерікс","Arcterix","Arcterux","Arcteryk","Arcterx"],q:["Arcteryx","Arcterix","Арктерикс"],not:NO_GEAR.concat(KW.fake),manySizesFake:true,
   want:[{n:"куртки, штани",kw:[KW.jacket.concat(KW.pants,KW.ski)],max:3000}]},
- {id:"balenciaga",name:"Balenciaga",v:["Balenciaga","Баленсіага","Баленсиага"],
+ {id:"balenciaga",name:"Balenciaga",v:["Balenciaga","Баленсіага","Баленсиага","Balensiaga","Balenciga","Balanciaga","Баленсияга","Баленсіяга"],q:["Balensiaga","Balenciga"],
   want:[{n:"кросівки Arena",kw:[["arena","арена"]],max:2500}]},
- {id:"tnf",name:"The North Face",v:["The North Face","North Face","TNF","Норт Фейс","Норт Фэйс"],not:NO_GEAR,
+ {id:"tnf",name:"The North Face",v:["The North Face","North Face","TNF","Норт Фейс","Норт Фэйс","Нортфейс","Норс Фейс","North Fase","Зе Норт Фейс"],q:["Нортфейс","Норс Фейс"],not:NO_GEAR,
   want:[{n:"куртки, outdoor",kw:[KW.outdoor],max:1500}]},
- {id:"mammut",name:"Mammut",v:["Mammut","Маммут","Мамут"],not:NO_GEAR,
+ {id:"mammut",name:"Mammut",v:["Mammut","Маммут","Мамут"],q:["Мамут"],not:NO_GEAR,
   want:[{n:"куртки, outdoor",kw:[KW.outdoor],max:1500}]},
- {id:"norrona",name:"Norrøna",v:["Norrøna","Norrona","Норрона","Норона"],not:NO_GEAR,
+ {id:"norrona",name:"Norrøna",v:["Norrøna","Norrona","Норрона","Норона"],q:["Norrona"],not:NO_GEAR,
   want:[{n:"куртки, outdoor",kw:[KW.outdoor],max:1500}]},
- {id:"ralph",name:"Ralph Lauren",v:["Polo Ralph Lauren","Ralph Lauren","Ральф Лорен","Ральф Лаурен","Поло Ральф Лорен"],not:NO_GEAR,
+ {id:"ralph",name:"Ralph Lauren",v:["Polo Ralph Lauren","Ralph Lauren","Ральф Лорен","Ральф Лаурен","Поло Ральф Лорен","Ralf Lauren","Ralph Loren","Ральф Лоран"],q:["Ralf Lauren","Ralph Loren"],not:NO_GEAR,
   want:[{n:"харрінгтони",kw:[KW.harrington],max:3000},{n:"вовняні светри",kw:[KW.sweater,KW.wool],max:1000}]},
- {id:"ysl",name:"Saint Laurent",v:["Saint Laurent","Yves Saint Laurent","YSL","Сен Лоран","Сен-Лоран","Сан Лоран","Ів Сен Лоран"],not:NO_GEAR,
+ {id:"ysl",name:"Saint Laurent",v:["Saint Laurent","Yves Saint Laurent","YSL","Сен Лоран","Сен-Лоран","Сан Лоран","Ів Сен Лоран","Saint Laurant","Sen Laurent"],q:["Saint Laurant"],not:NO_GEAR,
   want:[{n:"харрінгтони",kw:[KW.harrington],max:4000},{n:"кофти",kw:[KW.kofta],max:1500}]},
- {id:"montbell",name:"Montbell",v:["Montbell","Mont-bell","Mont bell","Монбел","Монбелл","Монтбел","Монт Бел"],not:NO_GEAR,
+ {id:"montbell",name:"Montbell",v:["Montbell","Mont-bell","Mont bell","Монбел","Монбелл","Монтбел","Монт Бел"],q:["Mont bell"],not:NO_GEAR,
   want:[{n:"пуховики, мікропуховики, лижні штани, outdoor",kw:[KW.outdoor.concat(KW.ski)],max:2000}]},
- {id:"dynafit",name:"Dynafit",v:["Dynafit","Dyna fit","Динафіт","Динафит","Дінафіт"],not:NO_GEAR,
+ {id:"dynafit",name:"Dynafit",v:["Dynafit","Dyna fit","Динафіт","Динафит","Дінафіт","Dinafit"],q:["Dinafit","Динафит"],not:NO_GEAR,
   want:[{n:"куртки",kw:[KW.jacketOnly],max:1000},{n:"термобілизна, штани, outdoor",kw:[KW.outdoor.concat(KW.thermo,KW.ski)],max:500}]},
- {id:"salewa",name:"Salewa",v:["Salewa","Салева","Салєва","Салэва"],not:NO_GEAR,
+ {id:"salewa",name:"Salewa",v:["Salewa","Салева","Салєва","Салэва","Saleva"],q:["Saleva"],not:NO_GEAR,
   want:[{n:"куртки",kw:[KW.jacketOnly],max:1000},{n:"термобілизна, штани, outdoor",kw:[KW.outdoor.concat(KW.thermo,KW.ski)],max:500}]},
  {id:"levis",name:"Levi's",v:["Levi's","Levis","Levi’s","Levi","Левіс","Левис","Левайс","Лівайс","Ливайс"],not:NO_GEAR,
   want:[{n:"модель 512",kw:[["512"]],max:800}]}];
@@ -118,7 +121,24 @@ function sizesOf(s){const t=" "+String(s||"").toUpperCase().replace(/[ХX]{1}(?=
   (t.match(/W ?(2[6-9]|3[0-8])(?!\d)/g)||[]).forEach(x=>out.add("W"+x.replace(/\D/g,"")));
   (t.match(/(?<!\d)(3[6-9]|4[0-6])(?:[.,]5)?(?!\d)/g)||[]).forEach(x=>out.add(x.replace(/[.,]5/,"")));
   return [...out]}
-if(typeof module!=="undefined")module.exports={KW,BRANDS,norm,nq,wre,fits,variantOf,badSize,brandOf,brandByTitle,sizesOf};
+/* Ціни: курс, доставка, наценка. Спільні для міні-застосунку (ціна для Vinted, калькулятор торгу) і збирача (сповіщення про вигідні знахідки).
+   Курс НБУ на 2.12.2026: $1 = 45,12 грн, €1 = 49,25 грн. npUah — середня доставка Новою поштою до себе на одну річ. */
+const PRICE_CFG={uahPerUsd:45.12,eurPerUsd:0.916,npUah:220,bargainPct:{jacket:20},bargainDefaultPct:15,usdPerKg:11.5,safetyG:150,defaultG:400,defaultMarkup:10,
+  markupUsd:{jacket:15,tshirt:7,sweater:10,jeans:8,shoes:15}};
+/* Скільки можна заплатити на OLX (₴), щоб при продажу на Vinted за saleEur лишилась ваша наценка.
+   Обернений розрахунок до ціни для Vinted: (собівартість + доставка + наценка) × (1 + запас на торг). */
+function maxBuyUah(saleEur,cat,weightG){const c=PRICE_CFG;
+  const saleUsd=saleEur/c.eurPerUsd,bargain=(c.bargainPct[cat]??c.bargainDefaultPct)/100;
+  const shipUsd=(((weightG||c.defaultG)+c.safetyG)/1000)*c.usdPerKg,markup=c.markupUsd[cat]??c.defaultMarkup;
+  return Math.floor((saleUsd/(1+bargain)-shipUsd-markup)*c.uahPerUsd-c.npUah)}
+/* Очікуваний заробіток (€): продаж за saleEur мінус покупка, доставка до себе і в Італію. Без запасу на торг. */
+function profitEur(priceUah,saleEur,weightG){const c=PRICE_CFG;
+  const costEur=(priceUah+c.npUah)/c.uahPerUsd*c.eurPerUsd,shipEur=(((weightG||c.defaultG)+c.safetyG)/1000)*c.usdPerKg*c.eurPerUsd;
+  return saleEur-costEur-shipEur}
+/* Медіана ваших цін на Vinted по бренду (vinted.json) — орієнтир, за скільки річ реально виставляється. null, якщо даних менше 2. */
+function vintedMedian(vitems,brandId){const p=(vitems||[]).filter(v=>brandByTitle(v.brand||"")===brandId&&v.price>0).map(v=>v.price).sort((a,b)=>a-b);
+  if(p.length<2)return null;const m=p.length>>1;return p.length%2?p[m]:(p[m-1]+p[m])/2}
+if(typeof module!=="undefined")module.exports={PRICE_CFG,maxBuyUah,profitEur,vintedMedian,KW,BRANDS,norm,nq,wre,fits,variantOf,badSize,brandOf,brandByTitle,sizesOf};
 
 /* Слова для описания и хэштеги Vinted (итальянский). Бренд, тип вещи и размер берутся из самого объявления. */
 const TITLE_TRIGGERS=["vintage","archivio","Y2K","anni 2000","old money","U2K","archive",

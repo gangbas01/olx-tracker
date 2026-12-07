@@ -33,8 +33,8 @@ if [ ! -f ~/.olx-env ]; then
   chmod 600 ~/.olx-env
 fi
 
-# Щодня о 8:30 (+ випадкова пауза до 90 хв у run.sh)
-( crontab -l 2>/dev/null | grep -v olx-tracker; echo "30 8 * * * bash \$HOME/olx-tracker/collector/termux/run.sh >> \$HOME/olx-collect.log 2>&1" ) | crontab -
+# 5 разів на день: 9, 12, 15, 18, 21 год (+ випадкова пауза до 20 хв у run.sh)
+( crontab -l 2>/dev/null | grep -v olx-tracker; echo "0 9,12,15,18,21 * * * bash \$HOME/olx-tracker/collector/termux/run.sh >> \$HOME/olx-collect.log 2>&1" ) | crontab -
 
 # Автозапуск після перезавантаження телефону (потрібен Termux:Boot)
 mkdir -p ~/.termux/boot
@@ -51,4 +51,4 @@ echo
 echo "Пробний збір зараз (1–3 хв)…"
 bash collector/termux/run.sh now
 echo
-echo "Готово. Збір щодня зранку, результат приходить у Telegram. Лог: ~/olx-collect.log"
+echo "Готово. Збір 5 разів на день, вигідні знахідки приходять у Telegram одразу. Лог: ~/olx-collect.log"
