@@ -314,8 +314,9 @@ function photoPack(it){
    і готова фраза з пропозицією ціни (надсилаєте ви самі). Ціна продажу — ваша медіана по бренду з vinted.json або вписана вручну. */
 let VITEMS=[];
 const wOf=it=>{try{return +localStorage.getItem("w_"+it.id)||0}catch(e){return 0}};
+/* Ціна продажу для торгу: вписана вручну, інакше рекомендована ціна для Vinted (як у «Ціна для Vinted»). */
 function saleOf(it){let v=0;try{v=+localStorage.getItem("sp_"+it.id)||0}catch(e){}
-  return v?{eur:v,src:"ваша"}:(()=>{const m=vintedMedian(VITEMS,brandOf(it));return m?{eur:m,src:"медіана ваших цін на Vinted"}:null})()}
+  return v?{eur:v,src:"ваша ціна"}:{eur:priceCalc(it,wOf(it)||PRICE_CFG.defaultG).totalEur,src:"рекомендована ціна"}}
 const r50=x=>Math.floor(x/50)*50;
 function torgBox(it){
   const d=h("details","torg"),sm=h("summary"),box=h("div","in");d.append(sm,box);
@@ -324,7 +325,6 @@ function torgBox(it){
   const out=h("div"),phrase=h("div","since");
   const cp=copyBtn("Копіювати пропозицію",()=>phrase.dataset.t||"");
   const upd=()=>{const s=saleOf(it);inp.value=s?Math.round(s.eur):"";out.replaceChildren();phrase.textContent="";phrase.dataset.t="";cp.hidden=true;
-    if(!s){sm.textContent="Торг: вкажіть ціну продажу";out.append("Немає ваших цін по цьому бренду. Впишіть, за скільки продасте.");return}
     const mx=maxBuyUah(s.eur,catOf(it),wOf(it)),p=it.price||0;
     sm.textContent="Торг: максимум "+mx.toLocaleString("uk-UA")+" ₴";
     const l1=h("div",null,"Максимум на OLX: "+mx.toLocaleString("uk-UA")+" ₴ (продаж €"+Math.round(s.eur)+", "+s.src+"; лишається ваша наценка і запас на торг).");
@@ -381,7 +381,7 @@ function card(it){
   const tg_=[br&&br.name,ct&&ct.name,gd&&gd.name,it.size].filter(Boolean).join(" · ");if(tg_)b.append(h("div","tags",tg_));
   const a=h("a","lnk","Відкрити на OLX ↗");a.href=it.url;a.onclick=e=>{if(tg){e.preventDefault();tg.openLink(it.url)}};a.target="_blank";a.rel="noopener";b.append(a);
   if(grp(it)==="photo")b.append(photoPack(it));
-  if(["new","q1","wait","reply"].includes(s)&&!isArch(it))b.append(torgBox(it));
+  if(["new","q1","wait","reply"].includes(s)&&!isArch(it))b.append(calcBox(it),torgBox(it));
   if(s==="photo_ok"&&it.listedAt){const x=h("div","since","Виставлено на Vinted "+new Date(it.listedAt).toLocaleDateString("uk-UA")+" ");
     const u=h("button",null,"скасувати");u.type="button";u.style.cssText="border:0;background:none;color:var(--accent);padding:0;font:inherit;text-decoration:underline;cursor:pointer";u.onclick=()=>unlist(it);x.append(u);b.append(x)}
   if(it.sentAt&&(s==="wait"||s==="ask2"||s==="reply"))b.append(h("div","since","Надіслано "+ago(it.sentAt)+" тому"));
