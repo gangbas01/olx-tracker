@@ -317,7 +317,8 @@ const wOf=it=>{try{return +localStorage.getItem("w_"+it.id)||0}catch(e){return 0
 /* Ціна продажу для торгу: вписана вручну, інакше рекомендована ціна для Vinted (як у «Ціна для Vinted»). */
 function saleOf(it){let v=0;try{v=+localStorage.getItem("sp_"+it.id)||0}catch(e){}
   if(v)return {eur:v,src:"ваша ціна"};
-  /* Запасне джерело: ринкова ціна оголошень з відкритих агрегаторів (rules.js), якщо для бренду є. */
+  /* Рекомендована ціна не рахується без ціни на OLX — тоді запасне джерело: ринкова ціна оголошень з відкритих агрегаторів (rules.js), якщо для бренду є. */
+  if(it.price>0)return {eur:priceCalc(it,wOf(it)||PRICE_CFG.defaultG).totalEur,src:"рекомендована ціна"};
   const mp=marketPrice(brandOf(it));
   if(mp)return {eur:mp.eur,src:"ринкова ціна оголошень, не продажів",market:mp};
   return {eur:priceCalc(it,wOf(it)||PRICE_CFG.defaultG).totalEur,src:"рекомендована ціна"}}
