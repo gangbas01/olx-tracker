@@ -192,6 +192,10 @@ function toast(t,undo){document.querySelectorAll(".toast").forEach(x=>x.remove()
   document.body.append(e);setTimeout(()=>e.remove(),undo?4000:1600)}
 
 /* Пакет для Vinted (вкладка «Підтвердити фото»): усі фото, опис італійською (Gemini), копіювання, пошук на Vinted, питання продавцю. Ціну не рахуємо. */
+/* Пошук на Shafa: лише відкриваємо сторінку пошуку в браузері, нічого не збираємо автоматично (правила Shafa §6.2). */
+const shafaUrl=q=>"https://shafa.ua/uk/search?search_text="+encodeURIComponent(q);
+function shafaLink(q,label){const a=h("a","lnk",label||"Шукати на Shafa ↗");a.href=shafaUrl(q);a.target="_blank";a.rel="noopener";
+  a.onclick=e=>{if(tg&&tg.openLink){e.preventDefault();tg.openLink(a.href)}};return a}
 const SELLER_MSG="Добрий день! Чи можна використати ваше фото цього оголошення для мого продажу? Дякую!";
 const GEM_MODELS=["gemini-flash-lite-latest","gemini-flash-latest","gemini-2.5-flash","gemini-2.0-flash"]; /* найлегша першою: швидша */
 function gemKey(){try{return localStorage.getItem("gemkey")||""}catch(e){return""}}
@@ -308,7 +312,9 @@ function photoPack(it){
   const calcEl=h("div","calcwrap");const renderCalc=()=>calcEl.replaceChildren(calcBox(it));renderCalc();
   /* Головне зверху: фото, потім «Копіювати назву / опис», далі решта */
   r1.classList.add("main");
-  pk.append(gal,r1,row0,info,ta,calcEl,vl);return pk}
+  const sl=shafaLink([br&&br.name,ct&&ct.name.toLowerCase()].filter(Boolean).join(" "));sl.style.marginLeft="12px";
+  const lr=h("div");lr.append(vl,sl);
+  pk.append(gal,r1,row0,info,ta,calcEl,lr);return pk}
 
 /* Калькулятор торгу: максимальна ціна на OLX, при якій після продажу на Vinted лишається ваша наценка,
    і готова фраза з пропозицією ціни (надсилаєте ви самі). Ціна продажу — ваша медіана по бренду з vinted.json або вписана вручну. */
@@ -414,7 +420,8 @@ function render(){
     const x=h("button","chip");x.type="button";x.setAttribute("aria-pressed",String(sf===k));
     if(c){const d=h("i");d.style.background=c;x.append(d)}x.append(t," ",h("b",null,String(n)));x.onclick=()=>{sf=k;render()};ch.append(x)}
   const bsel=BRANDS.find(b=>b.id===F.brand),vb=$("variants");vb.hidden=!bsel;vb.replaceChildren();
-  if(bsel){vb.append("Шукати на OLX:");bsel.v.forEach(v=>vb.append(h("span",null,v)));vb.append(h("div",null,"Беремо: "+bsel.note))}
+  if(bsel){vb.append("Шукати на OLX:");bsel.v.forEach(v=>vb.append(h("span",null,v)));vb.append(h("div",null,"Беремо: "+bsel.note));
+    const sb=h("div",null);sb.append(shafaLink(bsel.name,"Шукати «"+bsel.name+"» на Shafa ↗"));vb.append(sb)}
   const act=Object.values(F).filter(v=>v!=="").length;$("fcount").textContent=act?"· "+act:"";
   /* «Усі» не показує оголошення з «Підтвердити фото» — вони лише у своїй вкладці */
   /* У «Усі» вещі в черзі (q1) не показуємо — вони тільки в «Чекаємо» */
@@ -427,7 +434,7 @@ function render(){
   const g=$("grid");g.replaceChildren();
   if(!list.length)g.append(h("div","empty","Нічого не знайдено."));else list.forEach(it=>g.append(card(it)));
   const q1=items.filter(i=>i.status==="q1");
-  $("queue").hidden=!q1.length;
+  $("queue").hidden=!q1.length||document.querySelector(".wrap").hidden;
   $("qtext").textContent="У черзі: "+q1.length;
 }
 
