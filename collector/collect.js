@@ -22,7 +22,7 @@
     if(!lab)return "";const b=BRANDS.find(b=>b.re.some(r=>r.test(lab)));return b?b.id:""};
   (async()=>{
     for(const b of BRANDS){
-      const qs=[...new Set([b.v[0],b.v.find(v=>cyr.test(v))].filter(Boolean))];
+      const qs=[...new Set([b.v[0],b.v.find(v=>cyr.test(v)),...(b.q||[])].filter(Boolean))];
       for(const q of qs){
         for(let page=0;page<PAGES;page++){
           st.progress=b.name+" · «"+q+"» · сторінка "+(page+1);

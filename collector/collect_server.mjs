@@ -26,7 +26,7 @@ const brandFromParam = o => {
 
 const items = [];
 for (const b of BRANDS) {
-  const qs = [...new Set([b.v[0], b.v.find(v => cyr.test(v))].filter(Boolean))];
+  const qs = [...new Set([b.v[0], b.v.find(v => cyr.test(v)), ...(b.q || [])].filter(Boolean))]; // q — помилки й транслітерація
   for (const q of qs) {
     for (let page = 0; page < PAGES; page++) {
       let d = [];
@@ -60,9 +60,10 @@ for (const b of BRANDS) {
   }
 }
 
-// Знятті з OLX: сторінка не відкривається або веде не на те оголошення
-const old = await (await fetch(TRACKER + "?" + Date.now())).json();
+// Знятті з OLX: сторінка не відкривається або веде не на те оголошення.
+// Перевіряємо раз на день (CHECK_GONE=0 — пропустити, щоб частий збір не смикав сотні сторінок).
 const gone = [];
+const old = process.env.CHECK_GONE === "0" ? [] : await (await fetch(TRACKER + "?" + Date.now())).json();
 let k = 0;
 const todo = old.filter(i => !i.gone && i.url);
 const worker = async () => {

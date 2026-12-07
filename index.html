@@ -79,6 +79,21 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
 .hiddeninfo button{border:0;background:transparent;color:var(--accent);font:600 12px inherit;padding:0;cursor:pointer;text-decoration:underline}
 .pack .row.main .btn{padding:11px 6px;font-size:14px;background:var(--accent);color:var(--accent-fg);border:0}
 .btn:active{filter:brightness(.9)}
+.torg{background:var(--surface2);border-radius:8px;margin:0;font-size:12px}
+.torg summary{padding:6px 8px;font-size:12px}
+.torg .in{padding:0 8px 8px;display:grid;gap:6px}
+.torg label{flex-direction:row;align-items:center;justify-content:space-between;gap:6px}
+.torg input{width:80px;padding:5px;font-size:14px}
+.torg .ok{color:var(--st-yes);font-weight:700}.torg .bad{color:var(--st-no);font-weight:700}
+.plan{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--st-yes);border-radius:12px;padding:11px 13px;margin-bottom:12px;display:grid;gap:8px}
+.plan h3{margin:0;font-size:15px}
+.plan .pr{align-items:center;gap:8px;font-size:13px}
+.plan .pr img{width:40px;height:52px;object-fit:cover;border-radius:6px;flex:none}
+.plan .pr span{flex:1;min-width:0}
+.plan .pr .btn{flex:none;padding:7px 10px}
+.plan .meta{font-size:12px;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.plan .meta .btn{flex:none;padding:5px 9px;font-size:12px}
+.plan[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -98,6 +113,7 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
     </div>
   </details>
   <div class="hiddeninfo" id="hiddeninfo"></div>
+  <div class="plan" id="plan" hidden></div>
   <div class="grid" id="grid"><div class="empty">Завантаження…</div></div>
 </div>
 <div class="queue" id="queue" hidden>
@@ -188,9 +204,7 @@ async function fetchT(url,opts,ms){const c=new AbortController();const t=setTime
 async function imgB64(url){try{const r=await fetchT(url,{mode:"cors"},15000);if(!r.ok)return null;const b=await r.blob();if(b.size>4e6)return null;
   return await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result).split(",")[1]);fr.readAsDataURL(b)})}catch(e){return null}}
 /* Розрахунок ціни для Vinted: собівартість (OLX, грн → $) + доставка (вага × $/кг, з запасом) + фіксована наценка на категорію. Курси і суми можна змінити тут. */
-/* Курс НБУ на 2.12.2026: $1 = 45,12 грн, €1 = 49,25 грн. npUah — середня вартість доставки Новою поштою до себе на одну річ. */
-const PRICE_CFG={uahPerUsd:45.12,eurPerUsd:0.916,npUah:220,bargainPct:{jacket:20},bargainDefaultPct:15,usdPerKg:11.5,safetyG:150,defaultG:400,defaultMarkup:10,
-  markupUsd:{jacket:15,tshirt:7,sweater:10,jeans:8,shoes:15}};
+/* PRICE_CFG (курс, доставка, наценка) — у rules.js, спільний зі збирачем. */
 function priceCalc(it,weightG){
   const costUsd=((it.price||0)+PRICE_CFG.npUah)/PRICE_CFG.uahPerUsd;
   const shipUsd=((weightG+PRICE_CFG.safetyG)/1000)*PRICE_CFG.usdPerKg;
@@ -296,6 +310,65 @@ function photoPack(it){
   r1.classList.add("main");
   pk.append(gal,r1,row0,info,ta,calcEl,vl);return pk}
 
+/* Калькулятор торгу: максимальна ціна на OLX, при якій після продажу на Vinted лишається ваша наценка,
+   і готова фраза з пропозицією ціни (надсилаєте ви самі). Ціна продажу — ваша медіана по бренду з vinted.json або вписана вручну. */
+let VITEMS=[];
+const wOf=it=>{try{return +localStorage.getItem("w_"+it.id)||0}catch(e){return 0}};
+function saleOf(it){let v=0;try{v=+localStorage.getItem("sp_"+it.id)||0}catch(e){}
+  return v?{eur:v,src:"ваша"}:(()=>{const m=vintedMedian(VITEMS,brandOf(it));return m?{eur:m,src:"медіана ваших цін на Vinted"}:null})()}
+const r50=x=>Math.floor(x/50)*50;
+function torgBox(it){
+  const d=h("details","torg"),sm=h("summary"),box=h("div","in");d.append(sm,box);
+  const inp=h("input");inp.type="number";inp.inputMode="decimal";inp.placeholder="€";
+  const lab=h("label",null,"Продам на Vinted за, €");lab.append(inp);
+  const out=h("div"),phrase=h("div","since");
+  const cp=copyBtn("Копіювати пропозицію",()=>phrase.dataset.t||"");
+  const upd=()=>{const s=saleOf(it);inp.value=s?Math.round(s.eur):"";out.replaceChildren();phrase.textContent="";phrase.dataset.t="";cp.hidden=true;
+    if(!s){sm.textContent="Торг: вкажіть ціну продажу";out.append("Немає ваших цін по цьому бренду. Впишіть, за скільки продасте.");return}
+    const mx=maxBuyUah(s.eur,catOf(it),wOf(it)),p=it.price||0;
+    sm.textContent="Торг: максимум "+mx.toLocaleString("uk-UA")+" ₴";
+    const l1=h("div",null,"Максимум на OLX: "+mx.toLocaleString("uk-UA")+" ₴ (продаж €"+Math.round(s.eur)+", "+s.src+"; лишається ваша наценка і запас на торг).");
+    let offer=0,verdict;
+    if(!p){verdict=h("div",null,"Ціни продавця немає.")}
+    else if(p<=mx){offer=r50(p*0.85);verdict=h("div","ok","Ціна продавця вже вигідна. Можна спробувати "+offer.toLocaleString("uk-UA")+" ₴ (−15%).")}
+    else if(mx>=p*0.6){offer=r50(mx);verdict=h("div",null,"Дорожче за максимум на "+(p-mx).toLocaleString("uk-UA")+" ₴. Запропонуйте "+offer.toLocaleString("uk-UA")+" ₴.")}
+    else verdict=h("div","bad","Невигідно навіть з торгом: продавцю довелося б скинути більше 40%.");
+    out.append(l1,verdict);
+    if(offer>0){phrase.dataset.t="Добрий день! Ще актуально? Чи можлива ціна "+offer+" грн? Можу оплатити сьогодні.";phrase.textContent="«"+phrase.dataset.t+"»";cp.hidden=false}};
+  inp.onchange=()=>{try{const v=+inp.value;if(v>0)localStorage.setItem("sp_"+it.id,String(v));else localStorage.removeItem("sp_"+it.id)}catch(e){}upd()};
+  box.append(lab,out,phrase,cp);upd();return d}
+
+/* План виставлення на день: 1–2 звичайні речі з «Фото можна» на день; дорога пара (Margiela, Balenciaga, Prada)
+   — після кожних 5 продажів звичайних. Позначки «Виставлено» і лічильник продажів — у Telegram CloudStorage. */
+const PLAN_DAILY=2,PLAN_EVERY=5,EXPENSIVE=["margiela","balenciaga","prada"];
+let planSold=0;
+const isExp=it=>EXPENSIVE.includes(brandOf(it));
+const dayStart=()=>{const d=new Date();d.setHours(0,0,0,0);return d.getTime()};
+const planScore=it=>{const s=saleOf(it);return s?profitEur(it.price||0,s.eur,wOf(it)):priceCalc(it,wOf(it)||PRICE_CFG.defaultG).totalEur-(it.price||0)/49.25};
+function markListed(it){it.listedAt=Date.now();store.set("l_"+it.id,String(it.listedAt));
+  if(isExp(it)){planSold=0;store.set("plan_sold","0")}render()}
+function unlist(it){it.listedAt=0;store.set("l_"+it.id,"");render()}
+function renderPlan(){
+  const el=$("plan");const ready=items.filter(i=>i.status==="photo_ok"&&!i.listedAt&&!i.gone);
+  const today=items.filter(i=>i.listedAt>=dayStart()).length;
+  if(!ready.length&&!today){el.hidden=true;return}
+  el.hidden=false;el.replaceChildren(h("h3",null,"План на сьогодні · виставлено "+today+" з "+PLAN_DAILY));
+  const due=planSold>=PLAN_EVERY,left=Math.max(0,PLAN_DAILY-today);
+  const by=a=>a.sort((x,y)=>planScore(y)-planScore(x));
+  const exp=by(ready.filter(isExp)),reg=by(ready.filter(i=>!isExp(i)));
+  const picks=[];if(left){if(due&&exp.length)picks.push(exp[0]);picks.push(...reg.slice(0,left-picks.length))}
+  if(!left)el.append(h("div","since","На сьогодні досить ✓ Завтра план оновиться."));
+  else if(!picks.length)el.append(h("div","since",due?"Час дорогої пари, але в «Фото можна» немає Margiela, Balenciaga чи Prada.":"У «Фото можна» немає звичайних речей для виставлення."));
+  picks.forEach(it=>{const r=h("div","pr");
+    if(it.photo){const im=new Image();im.src=it.photo;im.alt="";im.referrerPolicy="no-referrer";im.onerror=()=>im.remove();r.append(im)}
+    r.append(h("span",null,(isExp(it)?"💎 ":"")+it.title));
+    const b=h("button","btn y","Виставлено");b.type="button";b.onclick=()=>markListed(it);r.append(b);el.append(r)});
+  const m=h("div","meta");
+  m.append(due?"Продано звичайних: "+planSold+" — час виставити дорогу пару 💎":"Продано звичайних після дорогої: "+planSold+" з "+PLAN_EVERY);
+  const plus=h("button","btn g","+1 продаж");plus.type="button";plus.onclick=()=>{planSold++;store.set("plan_sold",String(planSold));render()};
+  const minus=h("button","btn g","−1");minus.type="button";minus.onclick=()=>{planSold=Math.max(0,planSold-1);store.set("plan_sold",String(planSold));render()};
+  m.append(plus,minus);el.append(m)}
+
 function card(it){
   const s=it.status||"new",[lbl,c]=isArch(it)?ST.archive:(ST[s]||ST.new);
   const el=h("div","card");el.dataset.s=isArch(it)?"archive":s;el.style.setProperty("--c",c);
@@ -308,6 +381,9 @@ function card(it){
   const tg_=[br&&br.name,ct&&ct.name,gd&&gd.name,it.size].filter(Boolean).join(" · ");if(tg_)b.append(h("div","tags",tg_));
   const a=h("a","lnk","Відкрити на OLX ↗");a.href=it.url;a.onclick=e=>{if(tg){e.preventDefault();tg.openLink(it.url)}};a.target="_blank";a.rel="noopener";b.append(a);
   if(grp(it)==="photo")b.append(photoPack(it));
+  if(["new","q1","wait","reply"].includes(s)&&!isArch(it))b.append(torgBox(it));
+  if(s==="photo_ok"&&it.listedAt){const x=h("div","since","Виставлено на Vinted "+new Date(it.listedAt).toLocaleDateString("uk-UA")+" ");
+    const u=h("button",null,"скасувати");u.type="button";u.style.cssText="border:0;background:none;color:var(--accent);padding:0;font:inherit;text-decoration:underline;cursor:pointer";u.onclick=()=>unlist(it);x.append(u);b.append(x)}
   if(it.sentAt&&(s==="wait"||s==="ask2"||s==="reply"))b.append(h("div","since","Надіслано "+ago(it.sentAt)+" тому"));
   if(it.gone&&s!=="new")b.append(h("div","since","⚠ Знято з OLX"));
   const act=h("div","act");const btn=(t,cl,fn)=>{const x=h("button","btn "+cl,t);x.type="button";x.onclick=fn;act.append(x)};
@@ -318,6 +394,7 @@ function card(it){
   if(s==="yes"||s==="q2"||s==="ask2"){btn("Фото можна","y",()=>setS(it,"photo_ok"));btn("Не можна","n",()=>setS(it,"photo_no"));btn("↺","g",()=>setS(it,"wait"))}
   /* Помилково потрапило в «Підтвердити фото»: одним натиском повертаємо в чергу з питанням «чи є в наявності» */
   if(s==="yes"||s==="q2"||s==="ask2")btn("Спитати, чи є в наявності","",()=>setS(it,"q1"));
+  if(s==="photo_ok"&&!it.listedAt)btn("Виставлено","y",()=>markListed(it));
   if(s==="no"||s==="photo_no"||s==="photo_ok")btn("↺","g",()=>setS(it,"new"));
   if(s==="new"||s==="no"||s==="photo_no"||isArch(it))btn("Видалити","d",()=>del(it));
   if(act.children.length)b.append(act);
@@ -346,6 +423,7 @@ function render(){
   const profit=it=>{let w=0;try{w=+localStorage.getItem("w_"+it.id)||0}catch(e){}
     return priceCalc(it,w||PRICE_CFG.defaultG).totalEur-(it.price||0)/49.25};
   list.sort((a,b)=>profit(b)-profit(a));
+  if(sf==="all"||sf==="photo_ok")renderPlan();else $("plan").hidden=true;
   const g=$("grid");g.replaceChildren();
   if(!list.length)g.append(h("div","empty","Нічого не знайдено."));else list.forEach(it=>g.append(card(it)));
   const q1=items.filter(i=>i.status==="q1");
@@ -372,8 +450,10 @@ function gate(){return new Promise(res=>{
     else{err.textContent="Невірний код";inp.value="";inp.focus()}};
 });}
 gate().then(()=>fetch("items.json?"+Date.now())).then(r=>r.json()).then(async d=>{
-  items=d;const st=await store.getAll(d.flatMap(i=>["s_"+i.id,"t_"+i.id]));
-  items.forEach(i=>{i.status=st["s_"+i.id]||"new";i.sentAt=+st["t_"+i.id]||0;
+  items=d;const st=await store.getAll(d.flatMap(i=>["s_"+i.id,"t_"+i.id,"l_"+i.id]).concat(["plan_sold"]));
+  planSold=+st.plan_sold||0;
+  try{VITEMS=(await (await fetch("vinted.json?"+Date.now())).json()).items||[]}catch(e){}
+  items.forEach(i=>{i.status=st["s_"+i.id]||"new";i.sentAt=+st["t_"+i.id]||0;i.listedAt=+st["l_"+i.id]||0;
     /* для вже надісланих до оновлення: відлік 2 днів починаємо з зараз */
     if((i.status==="wait"||i.status==="ask2")&&!i.sentAt){i.sentAt=Date.now();store.set("t_"+i.id,String(i.sentAt))}});
   render();setInterval(render,60000);

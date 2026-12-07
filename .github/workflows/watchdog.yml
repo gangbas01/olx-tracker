@@ -1,0 +1,26 @@
+name: Сторож збору
+# Раз на 6 годин перевіряє, чи оновлювався items.json за останні 36 годин.
+# Якщо ні — пише в Telegram. До OLX не звертається.
+on:
+  schedule:
+    - cron: "15 */6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 50
+      - name: Перевірити свіжість items.json
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+        run: |
+          last=$(git log -1 --format=%ct -- items.json)
+          age=$(( ( $(date +%s) - last ) / 3600 ))
+          echo "items.json оновлено $age год тому"
+          if [ "$age" -ge 36 ]; then
+            python3 collector/notify.py "Сторож: збору OLX не було вже $age год. Перевірте телефон (заряд, Wi-Fi, Termux)."
+          fi
