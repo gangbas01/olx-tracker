@@ -376,7 +376,7 @@ const shafaSlug=s=>s.normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/ø/gi,"o")
 function shafaBox(it){
   const br=BRANDS.find(x=>x.id===brandOf(it));
   /* Адреси, які не збігаються з назвою бренду (перевірено): Margiela на Shafa — maison-martin-margiela */
-  const SLUG={margiela:"maison-martin-margiela"};
+  const SLUG={margiela:"maison-martin-margiela",ysl:"yves-saint-laurent"};
   const url=!br?"https://shafa.ua/uk/brands":SHAFA_BRAND+(SLUG[br.id]||shafaSlug(br.name));
   const d=h("details","shafa"),sm=h("summary",null,"Shafa");
   const a=h("a","lnk","Шукати на Shafa ↗");a.href=url;a.target="_blank";a.rel="noopener";
