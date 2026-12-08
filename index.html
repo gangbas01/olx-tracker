@@ -369,12 +369,13 @@ function renderPlan(){
   const minus=h("button","btn g","−1");minus.type="button";minus.onclick=()=>{planSold=Math.max(0,planSold-1);store.set("plan_sold",String(planSold));render()};
   m.append(plus,minus);el.append(m)}
 
-/* Плашка Shafa (вкладка «Нові»): пошук по бренду і типу вещі. Тільки перегляд: фото показує сам сайт, нічого не зберігаємо.
-   SHAFA_SEARCH — адреса пошуку Shafa. TODO: перевірити перед злиттям (мої спроби відкрити пошук дали 404). */
-const SHAFA_SEARCH="https://shafa.ua/uk/search?q=";
+/* Плашка Shafa (вкладка «Нові»): сторінка бренду на Shafa (shafa.ua/uk/brands/<бренд>). Тільки перегляд: фото показує сам сайт, нічого не зберігаємо.
+   Адреса сторінки бренду перевірена не для всіх брендів (перевірено: nike). Пошук Shafa за текстом не працює (404). */
+const SHAFA_BRAND="https://shafa.ua/uk/brands/";
+const shafaSlug=s=>s.normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/ø/gi,"o").replace(/æ/gi,"ae").toLowerCase().replace(/['’]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
 function shafaBox(it){
-  const br=BRANDS.find(x=>x.id===brandOf(it)),ct=CATS.find(x=>x.id===catOf(it));
-  const url=SHAFA_SEARCH+encodeURIComponent([br&&br.name,ct&&ct.name].filter(Boolean).join(" "));
+  const br=BRANDS.find(x=>x.id===brandOf(it));
+  const url=SHAFA_BRAND+(br?shafaSlug(br.name):"");
   const d=h("details","shafa"),sm=h("summary",null,"Shafa");
   const a=h("a","lnk","Шукати на Shafa ↗");a.href=url;a.target="_blank";a.rel="noopener";
   a.onclick=e=>{if(tg){e.preventDefault();tg.openLink(url)}};
