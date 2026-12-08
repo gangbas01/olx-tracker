@@ -369,6 +369,21 @@ function renderPlan(){
   const minus=h("button","btn g","−1");minus.type="button";minus.onclick=()=>{planSold=Math.max(0,planSold-1);store.set("plan_sold",String(planSold));render()};
   m.append(plus,minus);el.append(m)}
 
+/* Плашка Shafa (вкладка «Нові»): пошук по бренду і типу вещі. Тільки перегляд: фото показує сам сайт, нічого не зберігаємо.
+   SHAFA_SEARCH — адреса пошуку Shafa. TODO: перевірити перед злиттям (мої спроби відкрити пошук дали 404). */
+const SHAFA_SEARCH="https://shafa.ua/uk/search?q=";
+function shafaBox(it){
+  const br=BRANDS.find(x=>x.id===brandOf(it)),ct=CATS.find(x=>x.id===catOf(it));
+  const url=SHAFA_SEARCH+encodeURIComponent([br&&br.name,ct&&ct.name].filter(Boolean).join(" "));
+  const d=h("details","shafa"),sm=h("summary",null,"Shafa");
+  const a=h("a","lnk","Шукати на Shafa ↗");a.href=url;a.target="_blank";a.rel="noopener";
+  a.onclick=e=>{if(tg){e.preventDefault();tg.openLink(url)}};
+  /* Вікно з сайтом завантажуємо лише при розгортанні; якщо Shafa не дозволяє показ у вікні — лишається кнопка вище */
+  const fr=h("iframe");fr.loading="lazy";fr.referrerPolicy="no-referrer";fr.title="Shafa";
+  fr.style.cssText="width:100%;height:420px;border:0;border-radius:8px;margin-top:6px";
+  d.addEventListener("toggle",()=>{if(d.open&&!fr.src)fr.src=url});
+  d.append(sm,a,fr);return d}
+
 function card(it){
   const s=it.status||"new",[lbl,c]=isArch(it)?ST.archive:(ST[s]||ST.new);
   const el=h("div","card");el.dataset.s=isArch(it)?"archive":s;el.style.setProperty("--c",c);
@@ -382,6 +397,7 @@ function card(it){
   const a=h("a","lnk","Відкрити на OLX ↗");a.href=it.url;a.onclick=e=>{if(tg){e.preventDefault();tg.openLink(it.url)}};a.target="_blank";a.rel="noopener";b.append(a);
   if(grp(it)==="photo")b.append(photoPack(it));
   if(["new","q1","wait","reply"].includes(s)&&!isArch(it))b.append(calcBox(it),torgBox(it));
+  if(s==="new")b.append(shafaBox(it));
   if(s==="photo_ok"&&it.listedAt){const x=h("div","since","Виставлено на Vinted "+new Date(it.listedAt).toLocaleDateString("uk-UA")+" ");
     const u=h("button",null,"скасувати");u.type="button";u.style.cssText="border:0;background:none;color:var(--accent);padding:0;font:inherit;text-decoration:underline;cursor:pointer";u.onclick=()=>unlist(it);x.append(u);b.append(x)}
   if(it.sentAt&&(s==="wait"||s==="ask2"||s==="reply"))b.append(h("div","since","Надіслано "+ago(it.sentAt)+" тому"));
