@@ -1,0 +1,26 @@
+name: Тест карток
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Вибрати 2 випадкові оголошення і надіслати картки
+        env:
+          TG_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, random
+          items = json.load(open("items.json", encoding="utf-8"))
+          pick = random.sample(items, 2)
+          keep = {i["id"] for i in pick}
+          json.dump([i["id"] for i in items if i["id"] not in keep], open("old_ids.json", "w"))
+          print("Тест:", [i["title"] for i in pick])
+          PY
+          python3 collector/notify.py "" --cards old_ids.json
