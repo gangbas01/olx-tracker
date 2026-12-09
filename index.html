@@ -404,6 +404,7 @@ function card(it){
   if(s==="photo_ok"&&it.listedAt){const x=h("div","since","Виставлено на Vinted "+new Date(it.listedAt).toLocaleDateString("uk-UA")+" ");
     const u=h("button",null,"скасувати");u.type="button";u.style.cssText="border:0;background:none;color:var(--accent);padding:0;font:inherit;text-decoration:underline;cursor:pointer";u.onclick=()=>unlist(it);x.append(u);b.append(x)}
   if(it.sentAt&&(s==="wait"||s==="ask2"||s==="reply"))b.append(h("div","since","Надіслано "+ago(it.sentAt)+" тому"));
+  if(it.reply&&s!=="new")b.append(h("div","since","💬 Продавець: "+it.reply));
   if(it.gone&&s!=="new")b.append(h("div","since","⚠ Знято з OLX"));
   const act=h("div","act");const btn=(t,cl,fn)=>{const x=h("button","btn "+cl,t);x.type="button";x.onclick=fn;act.append(x)};
   if(s==="new")btn("Написати","",()=>setS(it,"q1"));
@@ -472,9 +473,18 @@ gate().then(()=>fetch("items.json?"+Date.now())).then(r=>r.json()).then(async d=
   items=d;const st=await store.getAll(d.flatMap(i=>["s_"+i.id,"t_"+i.id,"l_"+i.id]).concat(["plan_sold"]));
   planSold=+st.plan_sold||0;
   try{VITEMS=(await (await fetch("vinted.json?"+Date.now())).json()).items||[]}catch(e){}
+  /* Відповіді продавців (replies.json пише щоденна перевірка чату OLX): «Так» → «Підтвердити фото», «Ні» → «Немає»,
+     незрозуміла відповідь → «Відповів». Застосовується один раз на оголошення (ключ r_ID) і лише до «Запит у черзі»/«Чекаємо». */
+  let RP={};try{RP=(await (await fetch("replies.json?"+Date.now())).json()).items||{}}catch(e){}
+  const rk=await store.getAll(Object.keys(RP).map(k=>"r_"+k));
   items.forEach(i=>{i.status=st["s_"+i.id]||"new";i.sentAt=+st["t_"+i.id]||0;i.listedAt=+st["l_"+i.id]||0;
     /* для вже надісланих до оновлення: відлік 2 днів починаємо з зараз */
-    if((i.status==="wait"||i.status==="ask2")&&!i.sentAt){i.sentAt=Date.now();store.set("t_"+i.id,String(i.sentAt))}});
+    if((i.status==="wait"||i.status==="ask2")&&!i.sentAt){i.sentAt=Date.now();store.set("t_"+i.id,String(i.sentAt))}
+    const r=RP[i.id];if(r){i.reply=r.msg;
+      if(!rk["r_"+i.id]&&(i.status==="q1"||i.status==="wait")){const to=r.st==="sent"?"wait":r.st;
+        if(to!==i.status&&ST[to]){if(to==="wait"&&!i.sentAt){i.sentAt=Date.now();store.set("t_"+i.id,String(i.sentAt))}
+          i.status=to;store.set("s_"+i.id,to)}
+        if(r.st!=="sent")store.set("r_"+i.id,"1")}}});
   render();setInterval(render,60000);
 }).catch(()=>{$("grid").replaceChildren(h("div","empty","Не вдалося завантажити список оголошень."))});
 </script>
