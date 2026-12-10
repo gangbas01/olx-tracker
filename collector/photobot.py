@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Фото-бот: фото речі в Telegram → обробка → вкладка «Фото» в трекері → чернетка Vinted.
 
-Працює на телефоні (Termux) поруч зі збирачем, через long polling: сервер і білий IP не потрібні.
+Працює на комп'ютері (Windows: collector/windows/setup.ps1) через long polling: сервер і білий IP не потрібні.
 
-    python3 collector/photobot.py          — запустити бота (див. collector/termux/photobot.sh)
+    python collector/photobot.py           — запустити бота
     python3 collector/photobot.py --test вхід.jpg вихід.jpg — обробити одне фото й вийти
 
 Як користуватися:
@@ -21,7 +21,7 @@
 за правилами VINTED_RELIST.md, крок 4, плюс бренд/розмір/категорія/стан/колір для форми Vinted.
 Без GEMINI_API_KEY тексти не пишуться — їх напише задача чернеток.
 
-Куди йде результат: окрема гілка `photo-drafts` цього ж репозиторію (папка PHOTO_DIR на телефоні).
+Куди йде результат: окрема гілка `photo-drafts` цього ж репозиторію (робоча копія — PHOTO_DIR).
 Гілка зберігає ЛИШЕ останній стан (один коміт, force push), тож видалені фото не лишаються в історії
 і main не роздувається. Трекер читає звідти drafts.json і фото. Репозиторій публічний: фото видно
 за прямим посиланням, доки річ не видалено (кнопка «Видалити» в чаті, /del або через PHOTO_KEEP_DAYS днів).
@@ -42,6 +42,20 @@ import uuid
 from PIL import Image, ImageFilter, ImageOps, ImageStat
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def _load_env(path=pathlib.Path.home() / ".olx-env"):
+    """Змінні з ~/.olx-env (рядки KEY=value), якщо їх ще немає в оточенні. Працює і на Windows."""
+    try:
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            k, sep, v = line.strip().partition("=")
+            if sep and k and not k.startswith("#"):
+                os.environ.setdefault(k.strip(), v.strip().strip("'\""))
+    except FileNotFoundError:
+        pass
+
+
+_load_env()
 TOKEN = os.environ.get("TG_TOKEN", "")
 CHAT = os.environ.get("TG_CHAT", "1028948011")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
@@ -51,7 +65,7 @@ PHOTO_DIR = pathlib.Path(os.path.expanduser(os.environ.get("PHOTO_DIR", "~/olx-p
 KEEP_DAYS = int(os.environ.get("PHOTO_KEEP_DAYS", "21"))
 USE_BG = os.environ.get("PHOTO_BG", "1") != "0"
 BRANCH = "photo-drafts"
-REPO_URL = os.environ.get("PHOTO_REPO_URL", "git@github.com:gangbas01/olx-tracker.git")
+REPO_URL = os.environ.get("PHOTO_REPO_URL", "https://github.com/gangbas01/olx-tracker.git")
 APP_URL = "https://gangbas01.github.io/olx-tracker/?tab=photos"
 GROUP_SEC = 12      # фото з паузою менше — одна річ
 MAX_SIDE = 1600     # довша сторона оригіналу, px
@@ -88,8 +102,21 @@ KEEP_RE = re.compile(r"бирк|бірк|етикет|этикет|склад|с
 OLX_RE = re.compile(r"\b(ID[0-9A-Za-z]{4,})\b")
 
 
+LOG_FILE = pathlib.Path.home() / "olx-photobot.log"
+
+
 def log(*a):
-    print(time.strftime("%m-%d %H:%M:%S"), *a, flush=True)
+    line = " ".join([time.strftime("%m-%d %H:%M:%S"), *map(str, a)])
+    if sys.stdout:
+        try:
+            print(line, flush=True)
+        except Exception:  # консоль Windows без UTF-8
+            pass
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
 
 
 # ---------- Telegram ----------
@@ -304,7 +331,8 @@ def write_text(images, caption, olx):
 # ---------- Сховище: гілка photo-drafts ----------
 
 def git(*args, check=True):
-    r = subprocess.run(["git", "-C", str(PHOTO_DIR), *args], capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", str(PHOTO_DIR), *args], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
     if check and r.returncode:
         raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip()[:300]}")
     return r
@@ -315,7 +343,7 @@ def repo_init():
         return
     PHOTO_DIR.parent.mkdir(parents=True, exist_ok=True)
     r = subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", BRANCH, REPO_URL, str(PHOTO_DIR)],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode:  # гілки ще немає — створюємо порожню
         PHOTO_DIR.mkdir(parents=True, exist_ok=True)
         git("init", "-q")
@@ -374,6 +402,14 @@ def olx_item(text):
     for i in items:
         if i.get("id") == oid:
             return {k: i.get(k) for k in ("id", "title", "url", "price", "brand", "photo")}
+    # немає в локальному items.json — оновити репозиторій і спробувати ще раз
+    if not getattr(olx_item, "pulled", False):
+        olx_item.pulled = True
+        subprocess.run(["git", "-C", str(ROOT), "pull", "-q", "--ff-only"], capture_output=True)
+        try:
+            return olx_item(text)
+        finally:
+            olx_item.pulled = False
     return {"id": oid}
 
 
@@ -588,7 +624,11 @@ def test(src, dst):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] == "--test":
+    if sys.argv[1:] == ["--init"]:  # перевірка доступу до GitHub під час установки
+        repo_init()
+        publish("photo-drafts")
+        print("OK: гілку photo-drafts збережено на GitHub")
+    elif len(sys.argv) == 4 and sys.argv[1] == "--test":
         PHOTO_DIR.mkdir(parents=True, exist_ok=True)
         test(sys.argv[2], sys.argv[3])
     else:
