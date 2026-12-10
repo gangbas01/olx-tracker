@@ -16,7 +16,7 @@ jobs:
           fetch-depth: 50
       - name: Перевірити свіжість items.json
         env:
-          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_TOKEN: ${{ secrets.BOT_TOKEN }}
         run: |
           last=$(git log -1 --format=%ct -- items.json)
           age=$(( ( $(date +%s) - last ) / 3600 ))

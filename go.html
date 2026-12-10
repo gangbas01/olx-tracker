@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Відкриваю Shafa…</title>
+<style>body{font:16px -apple-system,system-ui,sans-serif;margin:0;padding:32px 20px;text-align:center;color:#222}a{display:inline-block;margin-top:16px;padding:12px 18px;border-radius:10px;background:#2b7a5f;color:#fff;text-decoration:none;font-weight:600}small{display:block;margin-top:18px;color:#777}</style>
+</head><body>
+<p>Відкриваю пошук на Shafa…</p>
+<a id="go" href="https://shafa.ua/uk/">Відкрити вручну</a>
+<small>Якщо замість пошуку відкрився застосунок Shafa без фільтрів — натисніть «Відкрити вручну» і утримуйте, потім «Відкрити в Safari».</small>
+<script>
+/* Перехідник для пошуку Shafa. Пускаємо лише на https://shafa.ua/… — інші адреси ігноруємо.
+   Автоматичний перехід (не натиск) iOS не віддає застосунку Shafa, тож сторінка пошуку відкривається в браузері з усіма фільтрами. */
+(function(){
+  var u="";try{u=new URLSearchParams(location.search).get("u")||""}catch(e){}
+  var ok=/^https:\/\/shafa\.ua\/[^\s]*$/.test(u);
+  if(!ok)u="https://shafa.ua/uk/";
+  document.getElementById("go").href=u;
+  location.replace(u);
+})();
+</script>
+</body></html>
