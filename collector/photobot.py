@@ -188,13 +188,16 @@ def free_fix(im):
     Колір речі не «перефарбовує»: підсилення каналів обмежене ±20%."""
     small = im.copy()
     small.thumbnail((400, 400))
-    # баланс білого: середні по каналах серед не надто темних і не пересвічених пікселів
+    # баланс білого лише за майже нейтральними світлими пікселями (білий/сірий фон, підлога, стіна).
+    # Кольорова річ або теплий фон у розрахунок не йдуть, тож кофта не «перефарбовується».
     raw = small.tobytes()
     allpx = [raw[i:i + 3] for i in range(0, len(raw), 3)]
-    px = [p for p in allpx if 30 < sum(p) / 3 < 235] or allpx
-    mean = [sum(p[i] for p in px) / len(px) for i in range(3)]
-    gray = sum(mean) / 3
-    gains = [max(0.8, min(1.2, 1 + 0.7 * (gray / m - 1))) if m else 1 for m in mean]
+    neutral = [p for p in allpx if 90 < sum(p) / 3 < 245 and max(p) - min(p) < 0.12 * max(p)]
+    gains = [1.0, 1.0, 1.0]
+    if len(neutral) > len(allpx) * 0.05:
+        mean = [sum(p[i] for p in neutral) / len(neutral) for i in range(3)]
+        gray = sum(mean) / 3
+        gains = [max(0.92, min(1.08, gray / m)) if m else 1 for m in mean]
     # рівні по яскравості: 0.5% найтемніших → 0, 0.5% найсвітліших → 255
     hist = small.convert("L").histogram()
     total = sum(hist)
@@ -211,7 +214,7 @@ def free_fix(im):
         if acc > total * 0.005:
             hi = i
             break
-    lo, hi = min(lo, 20), max(hi, 190)  # не розтягувати занадто сильно
+    lo, hi = min(lo, 15), max(hi, 225)  # м'яко: не пересвічувати і не змінювати насиченість кольору
     mean_l = ImageStat.Stat(small.convert("L")).mean[0]
     gamma = 1.0
     if mean_l < 110:  # темне фото — підняти середні тони
