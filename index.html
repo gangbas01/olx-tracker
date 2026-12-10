@@ -33,6 +33,11 @@ input,select{font:15px inherit;padding:8px;border-radius:8px;border:1px solid va
 .pr{display:flex;gap:6px}
 .variants{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:5px;font-size:12px;color:var(--muted);align-items:center}
 .variants span{border:1px dashed var(--accent);border-radius:6px;padding:2px 7px;color:var(--fg)}
+.shafagrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;padding:0 13px 13px}
+.shafagrid a{display:block;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--surface2);color:var(--fg);text-decoration:none;font-size:13px;font-weight:600}
+.shafagrid a small{display:block;font-weight:400;color:var(--muted);font-size:11px;margin-top:2px}
+.shafagrid .wide{grid-column:1/-1;font-size:12px;color:var(--muted)}
+.variants a.sv{border:1px solid var(--accent);border-radius:6px;padding:2px 7px;color:var(--accent);text-decoration:none}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;border-top:4px solid var(--c)}
 .card[data-s="reply"]{box-shadow:0 0 0 2px var(--st-reply)}
@@ -111,6 +116,10 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
       <button class="btn g wide" id="exportyes" type="button">Скачати «Так, є» (для save_photos.py)</button>
       <button class="btn g wide" id="reset" type="button">Скинути фільтри</button>
     </div>
+  </details>
+  <details id="shafapanel">
+    <summary>Shafa: нові речі по брендах</summary>
+    <div class="shafagrid" id="shafagrid"></div>
   </details>
   <div class="hiddeninfo" id="hiddeninfo"></div>
   <div class="plan" id="plan" hidden></div>
@@ -192,10 +201,6 @@ function toast(t,undo){document.querySelectorAll(".toast").forEach(x=>x.remove()
   document.body.append(e);setTimeout(()=>e.remove(),undo?4000:1600)}
 
 /* Пакет для Vinted (вкладка «Підтвердити фото»): усі фото, опис італійською (Gemini), копіювання, пошук на Vinted, питання продавцю. Ціну не рахуємо. */
-/* Пошук на Shafa: лише відкриваємо сторінку пошуку в браузері, нічого не збираємо автоматично (правила Shafa §6.2). */
-const shafaUrl=q=>"https://shafa.ua/uk/search?search_text="+encodeURIComponent(q);
-function shafaLink(q,label){const a=h("a","lnk",label||"Шукати на Shafa ↗");a.href=shafaUrl(q);a.target="_blank";a.rel="noopener";
-  a.onclick=e=>{if(tg&&tg.openLink){e.preventDefault();tg.openLink(a.href)}};return a}
 const SELLER_MSG="Добрий день! Чи можна використати ваше фото цього оголошення для мого продажу? Дякую!";
 const GEM_MODELS=["gemini-flash-lite-latest","gemini-flash-latest","gemini-2.5-flash","gemini-2.0-flash"]; /* найлегша першою: швидша */
 function gemKey(){try{return localStorage.getItem("gemkey")||""}catch(e){return""}}
@@ -312,9 +317,7 @@ function photoPack(it){
   const calcEl=h("div","calcwrap");const renderCalc=()=>calcEl.replaceChildren(calcBox(it));renderCalc();
   /* Головне зверху: фото, потім «Копіювати назву / опис», далі решта */
   r1.classList.add("main");
-  const sl=shafaLink([br&&br.name,ct&&ct.name.toLowerCase()].filter(Boolean).join(" "));sl.style.marginLeft="12px";
-  const lr=h("div");lr.append(vl,sl);
-  pk.append(gal,r1,row0,info,ta,calcEl,lr);return pk}
+  pk.append(gal,r1,row0,info,ta,calcEl,vl);return pk}
 
 /* Калькулятор торгу: максимальна ціна на OLX, при якій після продажу на Vinted лишається ваша наценка,
    і готова фраза з пропозицією ціни (надсилаєте ви самі). Ціна продажу — ваша медіана по бренду з vinted.json або вписана вручну. */
@@ -375,6 +378,39 @@ function renderPlan(){
   const minus=h("button","btn g","−1");minus.type="button";minus.onclick=()=>{planSold=Math.max(0,planSold-1);store.set("plan_sold",String(planSold));render()};
   m.append(plus,minus);el.append(m)}
 
+/* Пошук на Shafa — як пошук на OLX: звичайні посилання, що відкривають результати пошуку Shafa у браузері (у Telegram — через openLink).
+   Формат перевірено 10.12.2026: shafa.ua/uk/{clothes|men|women}?search_text=…&sort=4 (спершу нові)&price_to=… (стеля ціни).
+   Нічого з Shafa не завантажуємо і не зберігаємо — лише відкриваємо їхню сторінку пошуку. */
+const SHAFA_CAT={jacket:"куртка",jeans:"штани",tshirt:"футболка",sweater:"кофта",shoes:"кросівки"};
+function shafaUrl(q,o={}){
+  const sec=o.gender==="m"?"men":o.gender==="w"?"women":"clothes";
+  let u="https://shafa.ua/uk/"+sec+"?search_text="+encodeURIComponent(q)+"&sort=4";
+  if(o.max)u+="&price_to="+o.max;
+  return u}
+function shafaLink(text,url,cls){
+  const a=h("a",cls||"lnk",text);a.href=url;a.target="_blank";a.rel="noopener";
+  a.onclick=e=>{if(tg){e.preventDefault();tg.openLink(url)}};return a}
+/* На картці: бренд + тип речі, розділ за статтю, стеля ціни з правил бренду. */
+function shafaBox(it){
+  const br=BRANDS.find(x=>x.id===brandOf(it)),w=variantOf(it),ct=SHAFA_CAT[catOf(it)];
+  const q=[br?br.name:it.title.split(/\s+/).slice(0,3).join(" "),ct].filter(Boolean).join(" ");
+  const max=w&&w.max||(br?Math.max(...br.want.map(x=>x.max||0))||0:0);
+  return shafaLink("Шукати на Shafa ↗",shafaUrl(q,{gender:genOf(it),max}))}
+/* Панель «Shafa: нові речі по брендах»: по одній кнопці на бренд — пошук Shafa, спершу нові, до стелі ціни з правил.
+   Стать береться з фільтра. Окремо — посилання на «Новинки по підписках» (власна функція Shafa). */
+function renderShafaPanel(){
+  const g=$("shafagrid");if(!g)return;g.replaceChildren();
+  const gen=F.gender||"",gl=gen==="m"?"чоловіче":gen==="w"?"жіноче":"весь одяг";
+  g.append(h("div","wide","Відкриває пошук на Shafa: спершу нові, ціна до стелі з правил, розділ — "+gl+" (за фільтром «Стать»)."));
+  BRANDS.forEach(b=>{const max=Math.max(...b.want.map(x=>x.max||0))||0;
+    const a=shafaLink(b.name,shafaUrl(b.name,{gender:gen,max}),"");a.append(h("small",null,b.want.map(w=>w.n).join(", ")+" · до "+max+" ₴"));g.append(a)});
+  const sub=shafaLink("Новинки по моїх підписках ↗","https://shafa.ua/uk/my/subscribed-searches","");sub.classList.add("wide");g.append(sub)}
+/* У фільтрах, коли вибрано бренд: ті самі написання, що й для OLX (основна назва + запити з помилками), кожне — окреме посилання. */
+function shafaVariants(b){
+  const max=Math.max(...b.want.map(x=>x.max||0))||0,g=F.gender||"";
+  const qs=[...new Set([b.name].concat(b.q||[]))];
+  return qs.map(q=>shafaLink(q,shafaUrl(q,{gender:g,max}),"sv"))}
+
 function card(it){
   const s=it.status||"new",[lbl,c]=isArch(it)?ST.archive:(ST[s]||ST.new);
   const el=h("div","card");el.dataset.s=isArch(it)?"archive":s;el.style.setProperty("--c",c);
@@ -386,11 +422,13 @@ function card(it){
   const br=BRANDS.find(x=>x.id===brandOf(it)),ct=CATS.find(x=>x.id===catOf(it)),gd=GENDERS.find(x=>x.id===genOf(it));
   const tg_=[br&&br.name,ct&&ct.name,gd&&gd.name,it.size].filter(Boolean).join(" · ");if(tg_)b.append(h("div","tags",tg_));
   const a=h("a","lnk","Відкрити на OLX ↗");a.href=it.url;a.onclick=e=>{if(tg){e.preventDefault();tg.openLink(it.url)}};a.target="_blank";a.rel="noopener";b.append(a);
+  if(s==="new")b.append(shafaBox(it));
   if(grp(it)==="photo")b.append(photoPack(it));
   if(["new","q1","wait","reply"].includes(s)&&!isArch(it))b.append(calcBox(it),torgBox(it));
   if(s==="photo_ok"&&it.listedAt){const x=h("div","since","Виставлено на Vinted "+new Date(it.listedAt).toLocaleDateString("uk-UA")+" ");
     const u=h("button",null,"скасувати");u.type="button";u.style.cssText="border:0;background:none;color:var(--accent);padding:0;font:inherit;text-decoration:underline;cursor:pointer";u.onclick=()=>unlist(it);x.append(u);b.append(x)}
   if(it.sentAt&&(s==="wait"||s==="ask2"||s==="reply"))b.append(h("div","since","Надіслано "+ago(it.sentAt)+" тому"));
+  if(it.reply&&s!=="new")b.append(h("div","since","💬 Продавець: "+it.reply));
   if(it.gone&&s!=="new")b.append(h("div","since","⚠ Знято з OLX"));
   const act=h("div","act");const btn=(t,cl,fn)=>{const x=h("button","btn "+cl,t);x.type="button";x.onclick=fn;act.append(x)};
   if(s==="new")btn("Написати","",()=>setS(it,"q1"));
@@ -421,7 +459,8 @@ function render(){
     if(c){const d=h("i");d.style.background=c;x.append(d)}x.append(t," ",h("b",null,String(n)));x.onclick=()=>{sf=k;render()};ch.append(x)}
   const bsel=BRANDS.find(b=>b.id===F.brand),vb=$("variants");vb.hidden=!bsel;vb.replaceChildren();
   if(bsel){vb.append("Шукати на OLX:");bsel.v.forEach(v=>vb.append(h("span",null,v)));vb.append(h("div",null,"Беремо: "+bsel.note));
-    const sb=h("div",null);sb.append(shafaLink(bsel.name,"Шукати «"+bsel.name+"» на Shafa ↗"));vb.append(sb)}
+    const sr=h("div","variants");sr.append("Шукати на Shafa (спершу нові, до "+Math.max(...bsel.want.map(x=>x.max||0))+" ₴):",...shafaVariants(bsel));vb.append(sr)}
+  renderShafaPanel();
   const act=Object.values(F).filter(v=>v!=="").length;$("fcount").textContent=act?"· "+act:"";
   /* «Усі» не показує оголошення з «Підтвердити фото» — вони лише у своїй вкладці */
   /* У «Усі» вещі в черзі (q1) не показуємо — вони тільки в «Чекаємо» */
@@ -460,9 +499,18 @@ gate().then(()=>fetch("items.json?"+Date.now())).then(r=>r.json()).then(async d=
   items=d;const st=await store.getAll(d.flatMap(i=>["s_"+i.id,"t_"+i.id,"l_"+i.id]).concat(["plan_sold"]));
   planSold=+st.plan_sold||0;
   try{VITEMS=(await (await fetch("vinted.json?"+Date.now())).json()).items||[]}catch(e){}
+  /* Відповіді продавців (replies.json пише щоденна перевірка чату OLX): «Так» → «Підтвердити фото», «Ні» → «Немає»,
+     незрозуміла відповідь → «Відповів». Застосовується один раз на оголошення (ключ r_ID) і лише до «Запит у черзі»/«Чекаємо». */
+  let RP={};try{RP=(await (await fetch("replies.json?"+Date.now())).json()).items||{}}catch(e){}
+  const rk=await store.getAll(Object.keys(RP).map(k=>"r_"+k));
   items.forEach(i=>{i.status=st["s_"+i.id]||"new";i.sentAt=+st["t_"+i.id]||0;i.listedAt=+st["l_"+i.id]||0;
     /* для вже надісланих до оновлення: відлік 2 днів починаємо з зараз */
-    if((i.status==="wait"||i.status==="ask2")&&!i.sentAt){i.sentAt=Date.now();store.set("t_"+i.id,String(i.sentAt))}});
+    if((i.status==="wait"||i.status==="ask2")&&!i.sentAt){i.sentAt=Date.now();store.set("t_"+i.id,String(i.sentAt))}
+    const r=RP[i.id];if(r){i.reply=r.msg;
+      if(!rk["r_"+i.id]&&(i.status==="q1"||i.status==="wait")){const to=r.st==="sent"?"wait":r.st;
+        if(to!==i.status&&ST[to]){if(to==="wait"&&!i.sentAt){i.sentAt=Date.now();store.set("t_"+i.id,String(i.sentAt))}
+          i.status=to;store.set("s_"+i.id,to)}
+        if(r.st!=="sent")store.set("r_"+i.id,"1")}}});
   render();setInterval(render,60000);
 }).catch(()=>{$("grid").replaceChildren(h("div","empty","Не вдалося завантажити список оголошень."))});
 </script>
