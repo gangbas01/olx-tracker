@@ -404,7 +404,7 @@ function renderShafaPanel(){
   g.append(h("div","wide","Відкриває пошук на Shafa: спершу нові, ціна до стелі з правил, розділ — "+gl+" (за фільтром «Стать»)."));
   BRANDS.forEach(b=>{const max=Math.max(...b.want.map(x=>x.max||0))||0;
     const a=shafaLink(b.name,shafaUrl(b.name,{gender:gen,max}),"");a.append(h("small",null,b.want.map(w=>w.n).join(", ")+" · до "+max+" ₴"));g.append(a)});
-  const sub=shafaLink("Новинки по моїх підписках ↗","https://shafa.ua/uk/my/subscribed-brands/products","");sub.classList.add("wide");g.append(sub)}
+  const sub=shafaLink("Новинки по моїх підписках ↗","https://shafa.ua/uk/my/subscribed-searches","");sub.classList.add("wide");g.append(sub)}
 /* У фільтрах, коли вибрано бренд: ті самі написання, що й для OLX (основна назва + запити з помилками), кожне — окреме посилання. */
 function shafaVariants(b){
   const max=Math.max(...b.want.map(x=>x.max||0))||0,g=F.gender||"";
