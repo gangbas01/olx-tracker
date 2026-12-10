@@ -389,9 +389,13 @@ function shafaUrl(q,o={}){
   let u="https://shafa.ua/uk/"+sec+"?search_text="+encodeURIComponent(shafaQ(q))+"&sort=4";
   if(o.max)u+="&price_to="+o.max;
   return u}
+/* На iPhone пряме посилання shafa.ua перехоплює застосунок Shafa і губить пошук, бренд і ціну (відкриває загальний «Чоловічий одяг»).
+   Тому з Telegram і на iOS відкриваємо свою сторінку go.html, яка сама переходить на Shafa: такий перехід лишається в браузері, з усіма фільтрами. */
+const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent);
+const viaGo=url=>new URL("go.html?u="+encodeURIComponent(url),location.href).href;
 function shafaLink(text,url,cls){
-  const a=h("a",cls||"lnk",text);a.href=url;a.target="_blank";a.rel="noopener";
-  a.onclick=e=>{if(tg){e.preventDefault();tg.openLink(url)}};return a}
+  const a=h("a",cls||"lnk",text);a.href=IOS?viaGo(url):url;a.target="_blank";a.rel="noopener";
+  a.onclick=e=>{if(tg){e.preventDefault();tg.openLink(viaGo(url))}};return a}
 /* На картці: бренд + тип речі, розділ за статтю, стеля ціни з правил бренду. */
 function shafaBox(it){
   const br=BRANDS.find(x=>x.id===brandOf(it)),w=variantOf(it),ct=SHAFA_CAT[catOf(it)];
