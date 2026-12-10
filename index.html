@@ -382,9 +382,11 @@ function renderPlan(){
    Формат перевірено 10.12.2026: shafa.ua/uk/{clothes|men|women}?search_text=…&sort=4 (спершу нові)&price_to=… (стеля ціни).
    Нічого з Shafa не завантажуємо і не зберігаємо — лише відкриваємо їхню сторінку пошуку. */
 const SHAFA_CAT={jacket:"куртка",jeans:"штани",tshirt:"футболка",sweater:"кофта",shoes:"кросівки"};
+/* Пошук Shafa не розуміє літер на кшталт ø/ö: «Norrøna» дає 0 речей, і сайт показує весь каталог. Пишемо латиницею без діакритики. */
+const shafaQ=q=>q.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/ø/gi,"o").replace(/æ/gi,"ae").replace(/ß/g,"ss").replace(/\s+/g," ").trim();
 function shafaUrl(q,o={}){
   const sec=o.gender==="m"?"men":o.gender==="w"?"women":"clothes";
-  let u="https://shafa.ua/uk/"+sec+"?search_text="+encodeURIComponent(q)+"&sort=4";
+  let u="https://shafa.ua/uk/"+sec+"?search_text="+encodeURIComponent(shafaQ(q))+"&sort=4";
   if(o.max)u+="&price_to="+o.max;
   return u}
 function shafaLink(text,url,cls){
