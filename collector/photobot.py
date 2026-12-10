@@ -1,0 +1,635 @@
+#!/usr/bin/env python3
+"""Фото-бот: фото речі в Telegram → обробка → вкладка «Фото» в трекері → чернетка Vinted.
+
+Працює на комп'ютері (Windows: collector/windows/setup.ps1) через long polling: сервер і білий IP не потрібні.
+
+    python collector/photobot.py           — запустити бота
+    python3 collector/photobot.py --test вхід.jpg вихід.jpg — обробити одне фото й вийти
+
+Як користуватися:
+  * Надішліть боту альбом фото однієї речі. Підпис до альбому — ID або посилання OLX
+    (тоді в трекері підтягнеться назва й ціна) або просто опис («куртка TNF M»).
+  * Фото бирки, складу, дефектів — з підписом «бирка» / «склад» / «дефект» / «оригінал»:
+    такі фото НЕ обробляються (ні ШІ, ні світло), ідуть як є.
+  * Фото, що прийшли з паузою до GROUP_SEC секунд, — одна річ.
+
+Обробка фото — БЕЗ генеративного ШІ (Vinted масово знімає оголошення з ШІ-фото):
+  баланс білого, експозиція, контраст, різкість (Pillow); якщо встановлено rembg —
+  ще й заміна фону через vinted_bg.py (backgrounds/beton.png). Пікселі речі не перемальовуються.
+
+Тексти — Gemini (лише текст, фото тільки «дивиться»): назва, опис і 10–14 хештегів італійською
+за правилами VINTED_RELIST.md, крок 4, плюс бренд/розмір/категорія/стан/колір для форми Vinted.
+Без GEMINI_API_KEY тексти не пишуться — їх напише задача чернеток.
+
+Куди йде результат: окрема гілка `photo-drafts` цього ж репозиторію (робоча копія — PHOTO_DIR).
+Гілка зберігає ЛИШЕ останній стан (один коміт, force push), тож видалені фото не лишаються в історії
+і main не роздувається. Трекер читає звідти drafts.json і фото. Репозиторій публічний: фото видно
+за прямим посиланням, доки річ не видалено (кнопка «Видалити» в чаті, /del або через PHOTO_KEEP_DAYS днів).
+
+Змінні (у ~/.olx-env):
+  TG_TOKEN            токен бота (обов'язково)
+  TG_CHAT             ваш chat id; фото від інших бот ігнорує (за замовчуванням як у notify.py)
+  GEMINI_API_KEY      ключ Gemini API для текстів (безкоштовний рівень у aistudio.google.com)
+  GEMINI_TEXT_MODELS  моделі через кому, пробуються по черзі (як у трекері)
+  PHOTO_DIR           робоча копія гілки photo-drafts, за замовчуванням ~/olx-photos
+  PHOTO_KEEP_DAYS     скільки днів тримати фото, за замовчуванням 21
+  PHOTO_BG            0 — не міняти фон у безкоштовному режимі навіть якщо є rembg
+"""
+import base64, datetime, io, json, os, pathlib, random, re, shutil, string, subprocess, sys, time
+import urllib.error, urllib.parse, urllib.request
+import uuid
+
+from PIL import Image, ImageFilter, ImageOps, ImageStat
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def _load_env(path=pathlib.Path.home() / ".olx-env"):
+    """Змінні з ~/.olx-env (рядки KEY=value), якщо їх ще немає в оточенні. Працює і на Windows."""
+    try:
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            k, sep, v = line.strip().partition("=")
+            if sep and k and not k.startswith("#"):
+                os.environ.setdefault(k.strip(), v.strip().strip("'\""))
+    except FileNotFoundError:
+        pass
+
+
+_load_env()
+TOKEN = os.environ.get("TG_TOKEN", "")
+CHAT = os.environ.get("TG_CHAT", "1028948011")
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
+GEM_MODELS = [m.strip() for m in os.environ.get(
+    "GEMINI_TEXT_MODELS", "gemini-flash-latest,gemini-2.5-flash,gemini-flash-lite-latest").split(",") if m.strip()]
+PHOTO_DIR = pathlib.Path(os.path.expanduser(os.environ.get("PHOTO_DIR", "~/olx-photos")))
+KEEP_DAYS = int(os.environ.get("PHOTO_KEEP_DAYS", "21"))
+USE_BG = os.environ.get("PHOTO_BG", "1") != "0"
+BRANCH = "photo-drafts"
+REPO_URL = os.environ.get("PHOTO_REPO_URL", "https://github.com/gangbas01/olx-tracker.git")
+APP_URL = "https://gangbas01.github.io/olx-tracker/?tab=photos"
+GROUP_SEC = 12      # фото з паузою менше — одна річ
+MAX_SIDE = 1600     # довша сторона оригіналу, px
+MAX_PHOTOS = 20     # на одну річ
+
+# Тексти для Vinted: правила з VINTED_RELIST.md (крок 4) і з опису в трекері.
+TEXT_PROMPT = """Sei l'assistente di un venditore di abbigliamento di seconda mano su Vinted Italia.
+Guarda le foto (l'ultima o le ultime possono essere etichette, composizione o difetti) e i dati qui sotto,
+e prepara l'annuncio in italiano.
+
+Dati dal venditore: {caption}
+Annuncio originale OLX (in ucraino/russo): {olx}
+
+Regole:
+- Titolo (massimo 60 caratteri): capo + marca + colore + "Taglia X" (se la taglia è nota) + 1-2 parole di stile.
+  Usa "Vintage" o "Archivio" solo per capi davvero vintage (etichetta vecchia, modello di 15+ anni fa);
+  altrimenti scegli tra Y2K, Old Money, Outdoor, Gorpcore, Streetwear, secondo il capo.
+- Descrizione: 2-3 frasi sul capo, la taglia e le condizioni; poi le misure se sono nei dati.
+  Solo fatti visibili nelle foto o presenti nei dati: non inventare materiali, taglia, misure, anno.
+  Se si vedono difetti (macchie, buchi, pilling, scolorimento), scrivili onestamente.
+  Niente prezzi, niente emoji.
+- Hashtag: 10-14, separati da spazio, tra marca, tipo di capo, stile (es. #Vintage #Y2K #Gorpcore #Streetwear #OldMoney #Outdoor #GoreTex).
+
+Rispondi SOLO con JSON valido, senza testo intorno:
+{{"title": "...", "description": "...", "hashtags": "#... #...",
+ "brand": "marca o null", "size": "taglia dall'etichetta o dai dati, o null",
+ "category": "tipo di capo in italiano (es. giacca, felpa, jeans) o null",
+ "condition": "una di: nuovo con cartellino, nuovo senza cartellino, ottime, buone, discrete",
+ "color": "colore principale in italiano",
+ "unknown": ["cosa non si capisce e va chiesto al venditore, es. taglia, misure, composizione"]}}"""
+
+# Підпис фото, який означає «не обробляти»: бирки, склад, дефекти.
+KEEP_RE = re.compile(r"бирк|бірк|етикет|этикет|склад|состав|дефект|пляма|пятн|дірк|дырк|затяж|оригінал|оригинал|#o\b|#orig|label|tag\b", re.I)
+OLX_RE = re.compile(r"\b(ID[0-9A-Za-z]{4,})\b")
+
+
+LOG_FILE = pathlib.Path.home() / "olx-photobot.log"
+
+
+def log(*a):
+    line = " ".join([time.strftime("%m-%d %H:%M:%S"), *map(str, a)])
+    if sys.stdout:
+        try:
+            print(line, flush=True)
+        except Exception:  # консоль Windows без UTF-8
+            pass
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
+
+
+# ---------- Telegram ----------
+
+def tg(method, data=None, files=None, timeout=40):
+    url = f"https://api.telegram.org/bot{TOKEN}/{method}"
+    if files:
+        body, ctype = _multipart(data or {}, files)
+        req = urllib.request.Request(url, body, {"Content-Type": ctype})
+    else:
+        req = urllib.request.Request(url, json.dumps(data or {}).encode(), {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read()).get("result")
+    except urllib.error.HTTPError as e:
+        log("telegram", method, e.code, e.read()[:300])
+        if e.code == 409:
+            log("Інший процес уже читає оновлення цього бота (або встановлено webhook). Зупиніть його.")
+            time.sleep(30)
+        return None
+    except Exception as e:  # немає мережі тощо
+        log("telegram", method, e)
+        return None
+
+
+def _multipart(fields, files):
+    b = uuid.uuid4().hex
+    out = io.BytesIO()
+    for k, v in fields.items():
+        out.write(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+    for k, (name, data) in files.items():
+        out.write(f'--{b}\r\nContent-Disposition: form-data; name="{k}"; filename="{name}"\r\n'
+                  f"Content-Type: image/jpeg\r\n\r\n".encode())
+        out.write(data)
+        out.write(b"\r\n")
+    out.write(f"--{b}--\r\n".encode())
+    return out.getvalue(), f"multipart/form-data; boundary={b}"
+
+
+def say(text, **kw):
+    return tg("sendMessage", {"chat_id": CHAT, "text": text, **kw})
+
+
+def download(file_id):
+    f = tg("getFile", {"file_id": file_id})
+    if not f:
+        return None
+    with urllib.request.urlopen(f"https://api.telegram.org/file/bot{TOKEN}/{f['file_path']}", timeout=60) as r:
+        return r.read()
+
+
+# ---------- Обробка фото ----------
+
+def load(data):
+    im = Image.open(io.BytesIO(data))
+    im = ImageOps.exif_transpose(im).convert("RGB")
+    im.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
+    return im
+
+
+def jpeg(im, q=88):
+    b = io.BytesIO()
+    im.save(b, "JPEG", quality=q, optimize=True, progressive=True)
+    return b.getvalue()
+
+
+def free_fix(im):
+    """Безкоштовна корекція без ШІ: баланс білого (сірий світ, м'яко), рівні, світліше темні фото, різкість.
+    Колір речі не «перефарбовує»: підсилення каналів обмежене ±20%."""
+    small = im.copy()
+    small.thumbnail((400, 400))
+    # баланс білого: середні по каналах серед не надто темних і не пересвічених пікселів
+    raw = small.tobytes()
+    allpx = [raw[i:i + 3] for i in range(0, len(raw), 3)]
+    px = [p for p in allpx if 30 < sum(p) / 3 < 235] or allpx
+    mean = [sum(p[i] for p in px) / len(px) for i in range(3)]
+    gray = sum(mean) / 3
+    gains = [max(0.8, min(1.2, 1 + 0.7 * (gray / m - 1))) if m else 1 for m in mean]
+    # рівні по яскравості: 0.5% найтемніших → 0, 0.5% найсвітліших → 255
+    hist = small.convert("L").histogram()
+    total = sum(hist)
+    lo = hi = 0
+    acc = 0
+    for i, n in enumerate(hist):
+        acc += n
+        if acc > total * 0.005:
+            lo = i
+            break
+    acc = 0
+    for i in range(255, -1, -1):
+        acc += hist[i]
+        if acc > total * 0.005:
+            hi = i
+            break
+    lo, hi = min(lo, 20), max(hi, 190)  # не розтягувати занадто сильно
+    mean_l = ImageStat.Stat(small.convert("L")).mean[0]
+    gamma = 1.0
+    if mean_l < 110:  # темне фото — підняти середні тони
+        gamma = max(0.65, min(1.0, (mean_l / 125) ** 0.8))
+
+    def lut(g):
+        out = []
+        for v in range(256):
+            x = min(255, v * g)
+            x = (x - lo) / max(1, hi - lo)
+            x = max(0.0, min(1.0, x)) ** gamma
+            out.append(int(round(x * 255)))
+        return out
+
+    r, g, b = im.split()
+    im = Image.merge("RGB", (r.point(lut(gains[0])), g.point(lut(gains[1])), b.point(lut(gains[2]))))
+    return im.filter(ImageFilter.UnsharpMask(radius=1.6, percent=55, threshold=3))
+
+
+_bg = None
+def free_bg(im):
+    """Заміна фону через vinted_bg.py, якщо встановлено rembg. Інакше None."""
+    global _bg
+    if not USE_BG:
+        return None
+    if _bg is None:
+        try:
+            sys.path.insert(0, str(ROOT / "collector"))
+            import vinted_bg  # noqa: потребує rembg
+            _bg = vinted_bg
+        except Exception as e:
+            log("rembg недоступний, фон не міняю:", e)
+            _bg = False
+    if not _bg:
+        return None
+    tmp = PHOTO_DIR / ".tmp"
+    tmp.mkdir(exist_ok=True)
+    src, out = tmp / "in.jpg", tmp / "out.jpg"
+    src.write_bytes(jpeg(im, 92))
+    try:
+        covered = _bg.place(str(src), str(ROOT / "backgrounds" / "beton.png"), str(out))
+    except Exception as e:
+        log("vinted_bg:", e)
+        return None
+    # річ займає надто мало або майже весь кадр — вирізка, найімовірніше, крива
+    if not 0.08 < covered < 0.92:
+        return None
+    return Image.open(out).convert("RGB")
+
+
+def process(im):
+    """Безкоштовна обробка без ШІ. Повертає (фото, рушій)."""
+    fixed = free_fix(im)
+    bg = free_bg(fixed)
+    return (bg or fixed), ("bg" if bg else "light")
+
+
+def gem_call(parts):
+    """Текстовий запит до Gemini з перебором моделей (як gemCall у трекері). Повертає текст."""
+    body = json.dumps({"contents": [{"parts": parts}],
+                       "generationConfig": {"responseMimeType": "application/json", "temperature": 0.4}}).encode()
+    last = "немає моделей"
+    for m in GEM_MODELS:
+        for attempt in range(3):
+            req = urllib.request.Request(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent", body,
+                {"Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY})
+            try:
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    d = json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                last = f"{m}: HTTP {e.code} {e.read()[:200].decode('utf-8', 'replace')}"
+                if e.code == 503 and attempt < 2:
+                    time.sleep(5)
+                    continue
+                break  # 404/429/400 — наступна модель
+            except Exception as e:
+                last = f"{m}: {e}"
+                break
+            txt = "".join(p.get("text", "") for c in d.get("candidates") or []
+                          for p in (c.get("content") or {}).get("parts") or [] if not p.get("thought")).strip()
+            if txt:
+                return txt
+            last = f"{m}: порожня відповідь"
+            break
+    raise RuntimeError("Gemini: " + last)
+
+
+def write_text(images, caption, olx):
+    """Назва/опис/хештеги італійською. images — список PIL (до 5). Повертає (dict, None) або (None, причина)."""
+    if not GEMINI_KEY:
+        return None, None
+    olx_txt = "—"
+    if olx and olx.get("title"):
+        olx_txt = f"{olx['title']}" + (f" ({olx['price']} грн)" if olx.get("price") else "")
+    parts = [{"text": TEXT_PROMPT.format(caption=caption or "—", olx=olx_txt)}]
+    for im in images[:5]:
+        small = im.copy()
+        small.thumbnail((1024, 1024))
+        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpeg(small, 85)).decode()}})
+    try:
+        raw = gem_call(parts)
+        m = re.search(r"\{.*\}", raw, re.S)
+        t = json.loads(m.group(0) if m else raw)
+    except Exception as e:
+        return None, str(e)[:200]
+    if not t.get("title") or not t.get("description"):
+        return None, "Gemini не дав назву чи опис"
+    t["title"] = str(t["title"]).strip()
+    if len(t["title"]) > 60:
+        t["title"] = t["title"][:61].rsplit(" ", 1)[0]
+    tags = re.findall(r"#\w+", str(t.get("hashtags") or ""))
+    t["hashtags"] = " ".join(dict.fromkeys(tags))[:400]
+    return t, None
+
+
+# ---------- Сховище: гілка photo-drafts ----------
+
+def git(*args, check=True):
+    r = subprocess.run(["git", "-C", str(PHOTO_DIR), *args], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    if check and r.returncode:
+        raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip()[:300]}")
+    return r
+
+
+def repo_init():
+    if (PHOTO_DIR / ".git").exists():
+        return
+    PHOTO_DIR.parent.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", BRANCH, REPO_URL, str(PHOTO_DIR)],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode:  # гілки ще немає — створюємо порожню
+        PHOTO_DIR.mkdir(parents=True, exist_ok=True)
+        git("init", "-q")
+        git("remote", "add", "origin", REPO_URL)
+        git("checkout", "-q", "--orphan", BRANCH)
+    git("config", "user.name", "olx-phone")
+    git("config", "user.email", "olx-phone@users.noreply.github.com")
+    (PHOTO_DIR / ".gitignore").write_text(".tmp/\n")
+    if not (PHOTO_DIR / "drafts.json").exists():
+        save_db({"items": []})
+    readme = PHOTO_DIR / "README.md"
+    if not readme.exists():
+        readme.write_text("Службова гілка фото-бота (collector/photobot.py). Перезаписується щоразу, історії немає.\n")
+
+
+def load_db():
+    try:
+        return json.loads((PHOTO_DIR / "drafts.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {"items": []}
+
+
+def save_db(db):
+    db["updated"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    (PHOTO_DIR / "drafts.json").write_text(json.dumps(db, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def publish(msg, prune=False):
+    """Один коміт без історії: amend + force push. Старі фото зникають з GitHub разом із ним."""
+    git("add", "-A")
+    has_head = git("rev-parse", "-q", "--verify", "HEAD", check=False).returncode == 0
+    git("commit", "-q", "--amend", "-m", msg) if has_head else git("commit", "-q", "-m", msg)
+    last = ""
+    for _ in range(3):
+        r = git("push", "-q", "-f", "origin", f"HEAD:{BRANCH}", check=False)
+        if r.returncode == 0:
+            break
+        last = r.stderr.strip()[:200]
+        time.sleep(10)
+    else:
+        raise RuntimeError("git push: " + last)
+    if prune:
+        git("reflog", "expire", "--expire=now", "--all", check=False)
+        git("gc", "-q", "--prune=now", check=False)
+
+
+def olx_item(text):
+    m = OLX_RE.search(text or "")
+    if not m:
+        return None
+    oid = m.group(1)
+    try:
+        items = json.loads((ROOT / "items.json").read_text(encoding="utf-8"))
+    except Exception:
+        items = []
+    for i in items:
+        if i.get("id") == oid:
+            return {k: i.get(k) for k in ("id", "title", "url", "price", "brand", "photo")}
+    # немає в локальному items.json — оновити репозиторій і спробувати ще раз
+    if not getattr(olx_item, "pulled", False):
+        olx_item.pulled = True
+        subprocess.run(["git", "-C", str(ROOT), "pull", "-q", "--ff-only"], capture_output=True)
+        try:
+            return olx_item(text)
+        finally:
+            olx_item.pulled = False
+    return {"id": oid}
+
+
+def new_id():
+    return datetime.datetime.now().strftime("p%y%m%d-%H%M%S-") + "".join(random.choices(string.ascii_lowercase, k=3))
+
+
+def delete_item(did):
+    db = load_db()
+    before = len(db["items"])
+    db["items"] = [i for i in db["items"] if i["id"] != did]
+    if len(db["items"]) == before:
+        return False
+    shutil.rmtree(PHOTO_DIR / did, ignore_errors=True)
+    save_db(db)
+    publish("photo-drafts", prune=True)
+    return True
+
+
+def expire():
+    db = load_db()
+    cut = (datetime.datetime.now() - datetime.timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
+    old = [i["id"] for i in db["items"] if i.get("created", "")[:10] < cut]
+    if not old:
+        return
+    for did in old:
+        shutil.rmtree(PHOTO_DIR / did, ignore_errors=True)
+    db["items"] = [i for i in db["items"] if i["id"] not in old]
+    save_db(db)
+    publish("photo-drafts", prune=True)
+    log("видалено старі:", old)
+
+
+# ---------- Річ: група фото ----------
+
+def handle_group(group):
+    caption = " ".join(c for c in group["captions"] if c).strip()
+    olx = olx_item(caption)
+    did = new_id()
+    folder = PHOTO_DIR / did
+    folder.mkdir(parents=True)
+    say(f"Отримав {len(group['photos'])} фото, обробляю" + (" і пишу тексти…" if GEMINI_KEY else "…"))
+    photos, notes, previews, seen = [], [], [], []
+    for n, ph in enumerate(group["photos"][:MAX_PHOTOS], 1):
+        data = download(ph["file_id"])
+        if not data:
+            notes.append(f"фото {n}: не завантажилось")
+            continue
+        try:
+            im = load(data)
+        except Exception as e:
+            notes.append(f"фото {n}: не відкривається ({e})")
+            continue
+        (folder / f"{n}o.jpg").write_bytes(jpeg(im))
+        seen.append(im)
+        rec = {"orig": f"{did}/{n}o.jpg", "proc": None, "engine": "orig", "w": im.width, "h": im.height}
+        if ph["keep"]:
+            rec["keep"] = ph["keep"]  # бирка/дефект — без обробки
+            previews.append(folder / f"{n}o.jpg")
+        else:
+            out, engine = process(im)
+            (folder / f"{n}p.jpg").write_bytes(jpeg(out))
+            rec.update(proc=f"{did}/{n}p.jpg", engine=engine)
+            previews.append(folder / f"{n}p.jpg")
+        photos.append(rec)
+    if not photos:
+        shutil.rmtree(folder, ignore_errors=True)
+        say("Жодне фото не вдалося обробити.")
+        return
+    # Gemini бачить спершу загальні фото, потім бирки (там бренд, розмір, склад)
+    order = [im for im, p in zip(seen, photos) if not p.get("keep")][:3] + \
+        [im for im, p in zip(seen, photos) if p.get("keep")][:2]
+    text, terr = write_text(order or seen, caption, olx)
+    if terr:
+        notes.append("тексти: " + terr + " (напише задача чернеток)")
+    db = load_db()
+    db["items"].insert(0, {"id": did, "created": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+                           "caption": caption, "olx": olx, "photos": photos, "text": text})
+    save_db(db)
+    try:
+        publish("photo-drafts")
+    except Exception as e:
+        say(f"Обробив, але не зміг зберегти на GitHub: {e}\nСпробую разом із наступною річчю.")
+        return
+    # результат у чат: альбом оброблених фото (по 10)
+    for i in range(0, len(previews), 10):
+        part = previews[i:i + 10]
+        if len(part) == 1:
+            tg("sendPhoto", {"chat_id": CHAT}, {"photo": ("1.jpg", part[0].read_bytes())}, timeout=120)
+            continue
+        media = [{"type": "photo", "media": f"attach://f{k}"} for k in range(len(part))]
+        tg("sendMediaGroup", {"chat_id": CHAT, "media": json.dumps(media)},
+           {f"f{k}": (f"{k}.jpg", p.read_bytes()) for k, p in enumerate(part)}, timeout=120)
+    title = (olx or {}).get("title") or caption or "без підпису"
+    kept = sum(1 for p in photos if p.get("keep"))
+    msg = f"Готово: «{title}» — {len(photos)} фото" + (f", {kept} без обробки (бирки/дефекти)" if kept else "") + "."
+    if text:
+        msg += f"\n\n{text['title']}\n\n{text['description']}\n\n{text.get('hashtags', '')}"
+        unk = [u for u in (text.get("unknown") or []) if u]
+        if unk:
+            msg += "\n\nНевідомо: " + ", ".join(map(str, unk)) + " — допишіть підписом або в чернетці."
+    msg += "\n\nУ трекері на вкладці «Фото»: «В чернетку Vinted» або «Відмінити»."
+    if notes:
+        msg += "\n\n" + "\n".join(notes)
+    say(msg[:4000], reply_markup={"inline_keyboard": [[
+        {"text": "Відкрити «Фото» у трекері", "web_app": {"url": APP_URL}}],
+        [{"text": "🗑 Видалити ці фото", "callback_data": f"del:{did}"}]]})
+
+
+HELP = ("Надішліть альбом фото однієї речі. Підпис — ID або посилання OLX чи короткий опис.\n"
+        "Фото бирки, складу чи дефекту підпишіть «бирка» / «склад» / «дефект» — його не оброблятиму.\n"
+        "Результат з'явиться у трекері на вкладці «Фото».\n\n"
+        "/list — останні речі\n/del <id> — видалити фото речі з GitHub")
+
+
+def handle_text(text):
+    t = text.strip()
+    if t.startswith("/start") or t.startswith("/help"):
+        say(HELP)
+    elif t.startswith("/list"):
+        items = load_db()["items"][:15]
+        say("\n".join(f"{i['id']} — {((i.get('olx') or {}).get('title') or i.get('caption') or '')[:40]}"
+                      f" ({len(i['photos'])} фото)" for i in items) or "Порожньо")
+    elif t.startswith("/del"):
+        parts = t.split()
+        if len(parts) < 2:
+            say("Формат: /del <id> (див. /list)")
+        else:
+            say("Видалено." if delete_item(parts[1]) else "Не знайшов такої речі.")
+    else:
+        return t  # звичайний текст — підпис до поточної речі
+    return None
+
+
+def photo_of(msg):
+    if msg.get("photo"):
+        return msg["photo"][-1]["file_id"]
+    doc = msg.get("document") or {}
+    if (doc.get("mime_type") or "").startswith("image/"):
+        return doc["file_id"]
+    return None
+
+
+def main():
+    if not TOKEN:
+        sys.exit("TG_TOKEN не задано (див. ~/.olx-env)")
+    repo_init()
+    log("бот запущено;", "тексти Gemini: " + ", ".join(GEM_MODELS) if GEMINI_KEY else "без ключа Gemini — лише фото")
+    offset, group, last_expire = None, None, 0
+    while True:
+        if time.time() - last_expire > 6 * 3600:
+            try:
+                expire()
+            except Exception as e:
+                log("expire:", e)
+            last_expire = time.time()
+        wait = 25 if not group else max(1, int(GROUP_SEC - (time.time() - group["ts"])) + 1)
+        q = {"timeout": wait, "allowed_updates": ["message", "callback_query"]}
+        if offset:
+            q["offset"] = offset
+        ups = tg("getUpdates", q, timeout=wait + 15)
+        if ups is None:
+            time.sleep(5)
+            ups = []
+        for u in ups:
+            offset = u["update_id"] + 1
+            cb = u.get("callback_query")
+            if cb:
+                if str(cb["from"]["id"]) != CHAT:
+                    continue
+                d = cb.get("data") or ""
+                ok = d.startswith("del:") and delete_item(d[4:])
+                tg("answerCallbackQuery", {"callback_query_id": cb["id"],
+                                           "text": "Фото видалено" if ok else "Вже видалено"})
+                continue
+            msg = u.get("message") or {}
+            if str((msg.get("chat") or {}).get("id")) != CHAT:
+                continue  # бот лише для власника
+            fid = photo_of(msg)
+            cap = msg.get("caption") or ""
+            if fid:
+                keep = None
+                m = KEEP_RE.search(cap)
+                if m:
+                    keep = m.group(0).lower()
+                group = group or {"photos": [], "captions": []}
+                group["photos"].append({"file_id": fid, "keep": keep})
+                if cap and not keep:
+                    group["captions"].append(cap)
+                group["ts"] = time.time()
+            elif msg.get("text"):
+                rest = handle_text(msg["text"])
+                if rest and group:
+                    group["captions"].append(rest)
+                    group["ts"] = time.time()
+                elif rest:
+                    say("Спершу надішліть фото. /help — як користуватися.")
+        if group and time.time() - group["ts"] >= GROUP_SEC:
+            g, group = group, None
+            try:
+                handle_group(g)
+            except Exception as e:
+                log("помилка:", e)
+                say(f"Помилка обробки: {e}")
+
+
+def test(src, dst):
+    im = load(pathlib.Path(src).read_bytes())
+    out, engine = process(im)
+    out.save(dst, "JPEG", quality=90)
+    print(engine)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--init"]:  # перевірка доступу до GitHub під час установки
+        repo_init()
+        publish("photo-drafts")
+        print("OK: гілку photo-drafts збережено на GitHub")
+    elif len(sys.argv) == 4 and sys.argv[1] == "--test":
+        PHOTO_DIR.mkdir(parents=True, exist_ok=True)
+        test(sys.argv[2], sys.argv[3])
+    else:
+        main()
