@@ -13,11 +13,13 @@
     такі фото НЕ обробляються (ні ШІ, ні світло), ідуть як є.
   * Фото, що прийшли з паузою до GROUP_SEC секунд, — одна річ.
 
-Обробка:
-  * Є GEMINI_API_KEY → Gemini (модель GEMINI_IMAGE_MODEL) за промптом PROMPT нижче: світло + сірий фон.
-    Якщо ШІ не відповів, повернув не те або змінив кадрування — безкоштовна обробка.
-  * Немає ключа → безкоштовно: баланс білого, експозиція, контраст, різкість (Pillow);
-    якщо встановлено rembg — ще й заміна фону через vinted_bg.py (backgrounds/beton.png).
+Обробка фото — БЕЗ генеративного ШІ (Vinted масово знімає оголошення з ШІ-фото):
+  баланс білого, експозиція, контраст, різкість (Pillow); якщо встановлено rembg —
+  ще й заміна фону через vinted_bg.py (backgrounds/beton.png). Пікселі речі не перемальовуються.
+
+Тексти — Gemini (лише текст, фото тільки «дивиться»): назва, опис і 10–14 хештегів італійською
+за правилами VINTED_RELIST.md, крок 4, плюс бренд/розмір/категорія/стан/колір для форми Vinted.
+Без GEMINI_API_KEY тексти не пишуться — їх напише задача чернеток.
 
 Куди йде результат: окрема гілка `photo-drafts` цього ж репозиторію (папка PHOTO_DIR на телефоні).
 Гілка зберігає ЛИШЕ останній стан (один коміт, force push), тож видалені фото не лишаються в історії
@@ -27,8 +29,8 @@
 Змінні (у ~/.olx-env):
   TG_TOKEN            токен бота (обов'язково)
   TG_CHAT             ваш chat id; фото від інших бот ігнорує (за замовчуванням як у notify.py)
-  GEMINI_API_KEY      ключ Gemini API (необов'язково; без нього — безкоштовна обробка)
-  GEMINI_IMAGE_MODEL  за замовчуванням gemini-3.1-flash-image; дешевше — gemini-3.1-flash-lite-image
+  GEMINI_API_KEY      ключ Gemini API для текстів (безкоштовний рівень у aistudio.google.com)
+  GEMINI_TEXT_MODELS  моделі через кому, пробуються по черзі (як у трекері)
   PHOTO_DIR           робоча копія гілки photo-drafts, за замовчуванням ~/olx-photos
   PHOTO_KEEP_DAYS     скільки днів тримати фото, за замовчуванням 21
   PHOTO_BG            0 — не міняти фон у безкоштовному режимі навіть якщо є rembg
@@ -43,7 +45,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 TOKEN = os.environ.get("TG_TOKEN", "")
 CHAT = os.environ.get("TG_CHAT", "1028948011")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.environ.get("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image")
+GEM_MODELS = [m.strip() for m in os.environ.get(
+    "GEMINI_TEXT_MODELS", "gemini-flash-latest,gemini-2.5-flash,gemini-flash-lite-latest").split(",") if m.strip()]
 PHOTO_DIR = pathlib.Path(os.path.expanduser(os.environ.get("PHOTO_DIR", "~/olx-photos")))
 KEEP_DAYS = int(os.environ.get("PHOTO_KEEP_DAYS", "21"))
 USE_BG = os.environ.get("PHOTO_BG", "1") != "0"
@@ -54,18 +57,31 @@ GROUP_SEC = 12      # фото з паузою менше — одна річ
 MAX_SIDE = 1600     # довша сторона оригіналу, px
 MAX_PHOTOS = 20     # на одну річ
 
-# Виправлена версія вашого промпту: не дорисовує деталі й не прибирає зношеність (головна причина спорів).
-PROMPT = """You are a professional product photo retoucher. Edit this photo of a second-hand clothing item for a resale listing.
+# Тексти для Vinted: правила з VINTED_RELIST.md (крок 4) і з опису в трекері.
+TEXT_PROMPT = """Sei l'assistente di un venditore di abbigliamento di seconda mano su Vinted Italia.
+Guarda le foto (l'ultima o le ultime possono essere etichette, composizione o difetti) e i dati qui sotto,
+e prepara l'annuncio in italiano.
 
-Do: correct exposure, contrast and white balance so the item shows its true colour as in neutral daylight. Add soft, even studio lighting with natural shadows. Reduce noise and sharpen gently.
+Dati dal venditore: {caption}
+Annuncio originale OLX (in ucraino/russo): {olx}
 
-Background: replace the background with a plain, solid light-grey studio background (#E8E8E8), the same for every photo.
+Regole:
+- Titolo (massimo 60 caratteri): capo + marca + colore + "Taglia X" (se la taglia è nota) + 1-2 parole di stile.
+  Usa "Vintage" o "Archivio" solo per capi davvero vintage (etichetta vecchia, modello di 15+ anni fa);
+  altrimenti scegli tra Y2K, Old Money, Outdoor, Gorpcore, Streetwear, secondo il capo.
+- Descrizione: 2-3 frasi sul capo, la taglia e le condizioni; poi le misure se sono nei dati.
+  Solo fatti visibili nelle foto o presenti nei dati: non inventare materiali, taglia, misure, anno.
+  Se si vedono difetti (macchie, buchi, pilling, scolorimento), scrivili onestamente.
+  Niente prezzi, niente emoji.
+- Hashtag: 10-14, separati da spazio, tra marca, tipo di capo, stile (es. #Vintage #Y2K #Gorpcore #Streetwear #OldMoney #Outdoor #GoreTex).
 
-Keep exactly as in the original: shape, proportions, fit and drape; colours and shades; fabric texture; logos, labels, text, prints and stitching; and every sign of wear: stains, pilling, fading, creases, holes, loose threads. Do not repair, smooth, iron, clean or retouch the item itself.
-
-Do not add or remove anything: no hangers, mannequins, props, tags or extra items. Do not crop, rotate or change the framing or aspect ratio. Do not invent details that are not visible in the original; if an area is blurry, leave it blurry.
-
-The result must look like a real photograph of this exact item, not an AI-generated image."""
+Rispondi SOLO con JSON valido, senza testo intorno:
+{{"title": "...", "description": "...", "hashtags": "#... #...",
+ "brand": "marca o null", "size": "taglia dall'etichetta o dai dati, o null",
+ "category": "tipo di capo in italiano (es. giacca, felpa, jeans) o null",
+ "condition": "una di: nuovo con cartellino, nuovo senza cartellino, ottime, buone, discrete",
+ "color": "colore principale in italiano",
+ "unknown": ["cosa non si capisce e va chiesto al venditore, es. taglia, misure, composizione"]}}"""
 
 # Підпис фото, який означає «не обробляти»: бирки, склад, дефекти.
 KEEP_RE = re.compile(r"бирк|бірк|етикет|этикет|склад|состав|дефект|пляма|пятн|дірк|дырк|затяж|оригінал|оригинал|#o\b|#orig|label|tag\b", re.I)
@@ -219,62 +235,70 @@ def free_bg(im):
     return Image.open(out).convert("RGB")
 
 
-def gemini(im):
-    """Обробка за промптом через Gemini. Повертає (зображення, None) або (None, причина)."""
-    body = {
-        "contents": [{"parts": [{"text": PROMPT},
-                                {"inline_data": {"mime_type": "image/jpeg",
-                                                 "data": base64.b64encode(jpeg(im, 90)).decode()}}]}],
-        "generationConfig": {"responseModalities": ["IMAGE"]},
-    }
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
-    req = urllib.request.Request(url, json.dumps(body).encode(),
-                                 {"Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY})
-    for attempt in range(2):
-        try:
-            with urllib.request.urlopen(req, timeout=180) as r:
-                d = json.loads(r.read())
-            break
-        except urllib.error.HTTPError as e:
-            msg = e.read()[:300].decode("utf-8", "replace")
-            if e.code in (429, 500, 503) and attempt == 0:
-                time.sleep(20)
-                continue
-            return None, f"Gemini {e.code}: {msg}"
-        except Exception as e:
-            if attempt == 0:
-                time.sleep(10)
-                continue
-            return None, f"Gemini: {e}"
-    for c in d.get("candidates") or []:
-        for p in (c.get("content") or {}).get("parts") or []:
-            if p.get("thought"):
-                continue
-            blob = p.get("inlineData") or p.get("inline_data")
-            if blob and blob.get("data"):
-                out = Image.open(io.BytesIO(base64.b64decode(blob["data"]))).convert("RGB")
-                # кадр не має змінюватися: інша пропорція = модель обрізала чи перекомпонувала
-                if abs(out.width / out.height - im.width / im.height) > 0.05:
-                    return None, "ШІ змінив кадрування"
-                if out.size != im.size:
-                    out = out.resize(im.size, Image.LANCZOS)
-                return out, None
-    reason = (d.get("promptFeedback") or {}).get("blockReason") or \
-        ((d.get("candidates") or [{}])[0].get("finishReason")) or "без зображення"
-    return None, f"Gemini: {reason}"
-
-
 def process(im):
-    """Повертає (оброблене фото, рушій, примітка)."""
-    note = None
-    if GEMINI_KEY:
-        out, note = gemini(im)
-        if out is not None:
-            return out, "ai", None
-        log(note)
+    """Безкоштовна обробка без ШІ. Повертає (фото, рушій)."""
     fixed = free_fix(im)
     bg = free_bg(fixed)
-    return (bg or fixed), "free", note
+    return (bg or fixed), ("bg" if bg else "light")
+
+
+def gem_call(parts):
+    """Текстовий запит до Gemini з перебором моделей (як gemCall у трекері). Повертає текст."""
+    body = json.dumps({"contents": [{"parts": parts}],
+                       "generationConfig": {"responseMimeType": "application/json", "temperature": 0.4}}).encode()
+    last = "немає моделей"
+    for m in GEM_MODELS:
+        for attempt in range(3):
+            req = urllib.request.Request(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent", body,
+                {"Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY})
+            try:
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    d = json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                last = f"{m}: HTTP {e.code} {e.read()[:200].decode('utf-8', 'replace')}"
+                if e.code == 503 and attempt < 2:
+                    time.sleep(5)
+                    continue
+                break  # 404/429/400 — наступна модель
+            except Exception as e:
+                last = f"{m}: {e}"
+                break
+            txt = "".join(p.get("text", "") for c in d.get("candidates") or []
+                          for p in (c.get("content") or {}).get("parts") or [] if not p.get("thought")).strip()
+            if txt:
+                return txt
+            last = f"{m}: порожня відповідь"
+            break
+    raise RuntimeError("Gemini: " + last)
+
+
+def write_text(images, caption, olx):
+    """Назва/опис/хештеги італійською. images — список PIL (до 5). Повертає (dict, None) або (None, причина)."""
+    if not GEMINI_KEY:
+        return None, None
+    olx_txt = "—"
+    if olx and olx.get("title"):
+        olx_txt = f"{olx['title']}" + (f" ({olx['price']} грн)" if olx.get("price") else "")
+    parts = [{"text": TEXT_PROMPT.format(caption=caption or "—", olx=olx_txt)}]
+    for im in images[:5]:
+        small = im.copy()
+        small.thumbnail((1024, 1024))
+        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpeg(small, 85)).decode()}})
+    try:
+        raw = gem_call(parts)
+        m = re.search(r"\{.*\}", raw, re.S)
+        t = json.loads(m.group(0) if m else raw)
+    except Exception as e:
+        return None, str(e)[:200]
+    if not t.get("title") or not t.get("description"):
+        return None, "Gemini не дав назву чи опис"
+    t["title"] = str(t["title"]).strip()
+    if len(t["title"]) > 60:
+        t["title"] = t["title"][:61].rsplit(" ", 1)[0]
+    tags = re.findall(r"#\w+", str(t.get("hashtags") or ""))
+    t["hashtags"] = " ".join(dict.fromkeys(tags))[:400]
+    return t, None
 
 
 # ---------- Сховище: гілка photo-drafts ----------
@@ -391,8 +415,8 @@ def handle_group(group):
     did = new_id()
     folder = PHOTO_DIR / did
     folder.mkdir(parents=True)
-    say(f"Отримав {len(group['photos'])} фото, обробляю ({'ШІ' if GEMINI_KEY else 'безкоштовно'})…")
-    photos, notes, previews = [], [], []
+    say(f"Отримав {len(group['photos'])} фото, обробляю" + (" і пишу тексти…" if GEMINI_KEY else "…"))
+    photos, notes, previews, seen = [], [], [], []
     for n, ph in enumerate(group["photos"][:MAX_PHOTOS], 1):
         data = download(ph["file_id"])
         if not data:
@@ -404,27 +428,30 @@ def handle_group(group):
             notes.append(f"фото {n}: не відкривається ({e})")
             continue
         (folder / f"{n}o.jpg").write_bytes(jpeg(im))
+        seen.append(im)
         rec = {"orig": f"{did}/{n}o.jpg", "proc": None, "engine": "orig", "w": im.width, "h": im.height}
         if ph["keep"]:
             rec["keep"] = ph["keep"]  # бирка/дефект — без обробки
             previews.append(folder / f"{n}o.jpg")
         else:
-            out, engine, note = process(im)
+            out, engine = process(im)
             (folder / f"{n}p.jpg").write_bytes(jpeg(out))
             rec.update(proc=f"{did}/{n}p.jpg", engine=engine)
-            if note:
-                rec["note"] = note
-                notes.append(f"фото {n}: {note} → безкоштовна обробка")
             previews.append(folder / f"{n}p.jpg")
         photos.append(rec)
     if not photos:
         shutil.rmtree(folder, ignore_errors=True)
         say("Жодне фото не вдалося обробити.")
         return
+    # Gemini бачить спершу загальні фото, потім бирки (там бренд, розмір, склад)
+    order = [im for im, p in zip(seen, photos) if not p.get("keep")][:3] + \
+        [im for im, p in zip(seen, photos) if p.get("keep")][:2]
+    text, terr = write_text(order or seen, caption, olx)
+    if terr:
+        notes.append("тексти: " + terr + " (напише задача чернеток)")
     db = load_db()
     db["items"].insert(0, {"id": did, "created": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
-                           "caption": caption, "olx": olx, "photos": photos,
-                           "model": GEMINI_MODEL if GEMINI_KEY else None})
+                           "caption": caption, "olx": olx, "photos": photos, "text": text})
     save_db(db)
     try:
         publish("photo-drafts")
@@ -442,10 +469,16 @@ def handle_group(group):
            {f"f{k}": (f"{k}.jpg", p.read_bytes()) for k, p in enumerate(part)}, timeout=120)
     title = (olx or {}).get("title") or caption or "без підпису"
     kept = sum(1 for p in photos if p.get("keep"))
-    text = f"Готово: «{title}» — {len(photos)} фото" + (f", {kept} без обробки (бирки/дефекти)" if kept else "") + \
-        ".\nУ трекері на вкладці «Фото» оберіть «В чернетку Vinted» або «Відмінити»." + \
-        ("\n\n" + "\n".join(notes) if notes else "")
-    say(text, reply_markup={"inline_keyboard": [[
+    msg = f"Готово: «{title}» — {len(photos)} фото" + (f", {kept} без обробки (бирки/дефекти)" if kept else "") + "."
+    if text:
+        msg += f"\n\n{text['title']}\n\n{text['description']}\n\n{text.get('hashtags', '')}"
+        unk = [u for u in (text.get("unknown") or []) if u]
+        if unk:
+            msg += "\n\nНевідомо: " + ", ".join(map(str, unk)) + " — допишіть підписом або в чернетці."
+    msg += "\n\nУ трекері на вкладці «Фото»: «В чернетку Vinted» або «Відмінити»."
+    if notes:
+        msg += "\n\n" + "\n".join(notes)
+    say(msg[:4000], reply_markup={"inline_keyboard": [[
         {"text": "Відкрити «Фото» у трекері", "web_app": {"url": APP_URL}}],
         [{"text": "🗑 Видалити ці фото", "callback_data": f"del:{did}"}]]})
 
@@ -488,7 +521,7 @@ def main():
     if not TOKEN:
         sys.exit("TG_TOKEN не задано (див. ~/.olx-env)")
     repo_init()
-    log("бот запущено;", "Gemini " + GEMINI_MODEL if GEMINI_KEY else "без ключа Gemini — безкоштовна обробка")
+    log("бот запущено;", "тексти Gemini: " + ", ".join(GEM_MODELS) if GEMINI_KEY else "без ключа Gemini — лише фото")
     offset, group, last_expire = None, None, 0
     while True:
         if time.time() - last_expire > 6 * 3600:
@@ -549,9 +582,9 @@ def main():
 
 def test(src, dst):
     im = load(pathlib.Path(src).read_bytes())
-    out, engine, note = process(im)
+    out, engine = process(im)
     out.save(dst, "JPEG", quality=90)
-    print(engine, note or "")
+    print(engine)
 
 
 if __name__ == "__main__":

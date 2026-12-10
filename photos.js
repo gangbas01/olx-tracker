@@ -10,7 +10,7 @@
   const $=id=>document.getElementById(id);
   const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
   const PST={none:["Нова","var(--st-new)"],q:["У черзі на чернетку","var(--st-wait)"],draft:["Чернетка готова · перевірте й опублікуйте","var(--st-yes)"],cancel:["Відмінено","var(--st-no)"]};
-  const ENG={ai:"ШІ",free:"світло",orig:"оригінал"};
+  const ENG={light:"світло",bg:"фон",free:"світло",ai:"ШІ",orig:"оригінал"};
   let pitems=[],pf="none",loaded=false,updated="";
 
   const css=document.createElement("style");
@@ -64,7 +64,7 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
     const s=it.ps||"none",c=el("div","card pcard");c.dataset.s=s;c.style.setProperty("--c",PST[s][1]);
     /* для задачі чернеток: обрані фото й дані — в атрибуті картки */
     const vp=vprice(it);
-    c.dataset.draft=JSON.stringify({id:it.id,photos:it.photos.map((_,i)=>urlOf(it,i)),caption:it.caption||"",olx:it.olx||null,vinted_price_eur:vp});
+    c.dataset.draft=JSON.stringify({id:it.id,photos:it.photos.map((_,i)=>urlOf(it,i)),caption:it.caption||"",olx:it.olx||null,vinted_price_eur:vp,text:it.text||null});
     const gal=el("div","gal");
     it.photos.forEach((p,i)=>{const ch=choice(it,i),t=el("div","pt"+(ch==="o"?" o":""));
       const im=new Image();im.loading="lazy";im.alt="";im.src=urlOf(it,i);im.onclick=()=>toggle(it,i);
@@ -77,6 +77,15 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
     if(it.caption&&it.olx&&it.olx.title)b.append(el("div","tags","Підпис: "+it.caption));
     const notes=it.photos.map((p,i)=>p.note?"фото "+(i+1)+": "+p.note:"").filter(Boolean);
     if(notes.length)b.append(el("div","tags",notes.join("; ")));
+    const tx=it.text;
+    if(tx){const pk=el("div","pack"),T=el("div","t",tx.title),D=el("div","tags",tx.description),H=el("div","tags",tx.hashtags||"");
+      D.style.whiteSpace="pre-wrap";const extra=[tx.brand,tx.size&&"taglia "+tx.size,tx.condition,tx.color].filter(Boolean).join(" · ");
+      pk.append(T,D,H);if(extra)pk.append(el("div","tags",extra));
+      if(tx.unknown&&tx.unknown.length)pk.append(el("div","tags","Невідомо: "+tx.unknown.join(", ")));
+      const cp=(l,f)=>{if(typeof copyBtn==="function")return copyBtn(l,f);const x=el("button","btn g",l);x.type="button";x.onclick=()=>navigator.clipboard&&navigator.clipboard.writeText(f());return x};
+      const r=el("div","row");r.append(cp("Копіювати назву",()=>tx.title),cp("Копіювати опис",()=>(tx.description+"\n\n"+(tx.hashtags||"")).trim()));
+      pk.append(r);b.append(pk)}
+    else b.append(el("div","tags","Тексти ще не написані (немає ключа Gemini у бота) — напише задача чернеток."));
     if(it.olx&&it.olx.url){const a=el("a","lnk","Оголошення OLX ↗");a.href=it.olx.url;a.target="_blank";a.rel="noopener";
       a.onclick=e=>{if(typeof tg!=="undefined"&&tg){e.preventDefault();tg.openLink(it.olx.url)}};b.append(a)}
     const act=el("div","act");

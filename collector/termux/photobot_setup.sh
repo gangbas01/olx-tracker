@@ -8,8 +8,9 @@ pkg install -y python-pillow
 
 touch ~/.olx-env && chmod 600 ~/.olx-env
 if ! grep -q '^GEMINI_API_KEY=' ~/.olx-env; then
-  echo "Ключ Gemini API (aistudio.google.com → Get API key). Платно, ≈\$0,04–0,07 за фото."
-  read -r -s -p "Вставте ключ або натисніть Enter, щоб поки без ШІ (безкоштовна корекція світла): " key </dev/tty; echo
+  echo "Ключ Gemini API для назви, опису й хештегів (aistudio.google.com → Get API key, безкоштовний рівень)."
+  echo "Фото ШІ не обробляє — лише світло й фон без ШІ."
+  read -r -s -p "Вставте ключ або натисніть Enter, щоб поки без текстів: " key </dev/tty; echo
   [ -n "$key" ] && printf 'GEMINI_API_KEY=%q\n' "$key" >> ~/.olx-env
 fi
 
