@@ -33,6 +33,7 @@ input,select{font:15px inherit;padding:8px;border-radius:8px;border:1px solid va
 .pr{display:flex;gap:6px}
 .variants{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:5px;font-size:12px;color:var(--muted);align-items:center}
 .variants span{border:1px dashed var(--accent);border-radius:6px;padding:2px 7px;color:var(--fg)}
+.variants a.sv{border:1px solid var(--accent);border-radius:6px;padding:2px 7px;color:var(--accent);text-decoration:none}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;border-top:4px solid var(--c)}
 .card[data-s="reply"]{box-shadow:0 0 0 2px var(--st-reply)}
@@ -369,23 +370,29 @@ function renderPlan(){
   const minus=h("button","btn g","−1");minus.type="button";minus.onclick=()=>{planSold=Math.max(0,planSold-1);store.set("plan_sold",String(planSold));render()};
   m.append(plus,minus);el.append(m)}
 
-/* Плашка Shafa (вкладка «Нові»): сторінка бренду на Shafa (shafa.ua/uk/brands/<бренд>). Тільки перегляд: фото показує сам сайт, нічого не зберігаємо.
-   Адреса сторінки бренду перевірена не для всіх брендів (перевірено: nike). Пошук Shafa за текстом не працює (404). */
-const SHAFA_BRAND="https://shafa.ua/uk/brands/";
-const shafaSlug=s=>s.normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/ø/gi,"o").replace(/æ/gi,"ae").toLowerCase().replace(/['’]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
+/* Пошук на Shafa — як пошук на OLX: звичайні посилання, що відкривають результати пошуку Shafa у браузері (у Telegram — через openLink).
+   Формат перевірено 10.12.2026: shafa.ua/uk/{clothes|men|women}?search_text=…&sort=4 (спершу нові)&price_to=… (стеля ціни).
+   Нічого з Shafa не завантажуємо і не зберігаємо — лише відкриваємо їхню сторінку пошуку. */
+const SHAFA_CAT={jacket:"куртка",jeans:"штани",tshirt:"футболка",sweater:"кофта",shoes:"кросівки"};
+function shafaUrl(q,o={}){
+  const sec=o.gender==="m"?"men":o.gender==="w"?"women":"clothes";
+  let u="https://shafa.ua/uk/"+sec+"?search_text="+encodeURIComponent(q)+"&sort=4";
+  if(o.max)u+="&price_to="+o.max;
+  return u}
+function shafaLink(text,url,cls){
+  const a=h("a",cls||"lnk",text);a.href=url;a.target="_blank";a.rel="noopener";
+  a.onclick=e=>{if(tg){e.preventDefault();tg.openLink(url)}};return a}
+/* На картці: бренд + тип речі, розділ за статтю, стеля ціни з правил бренду. */
 function shafaBox(it){
-  const br=BRANDS.find(x=>x.id===brandOf(it));
-  /* Адреси, які не збігаються з назвою бренду (перевірено): Margiela на Shafa — maison-martin-margiela */
-  const SLUG={margiela:"maison-martin-margiela",ysl:"yves-saint-laurent"};
-  const url=!br?"https://shafa.ua/uk/brands":SHAFA_BRAND+(SLUG[br.id]||shafaSlug(br.name));
-  const d=h("details","shafa"),sm=h("summary",null,"Shafa");
-  const a=h("a","lnk","Шукати на Shafa ↗");a.href=url;a.target="_blank";a.rel="noopener";
-  a.onclick=e=>{if(tg){e.preventDefault();tg.openLink(url)}};
-  /* Вікно з сайтом завантажуємо лише при розгортанні; якщо Shafa не дозволяє показ у вікні — лишається кнопка вище */
-  const fr=h("iframe");fr.loading="lazy";fr.referrerPolicy="no-referrer";fr.title="Shafa";
-  fr.style.cssText="width:100%;height:420px;border:0;border-radius:8px;margin-top:6px";
-  d.addEventListener("toggle",()=>{if(d.open&&!fr.src)fr.src=url});
-  d.append(sm,a,fr);return d}
+  const br=BRANDS.find(x=>x.id===brandOf(it)),w=variantOf(it),ct=SHAFA_CAT[catOf(it)];
+  const q=[br?br.name:it.title.split(/\s+/).slice(0,3).join(" "),ct].filter(Boolean).join(" ");
+  const max=w&&w.max||(br?Math.max(...br.want.map(x=>x.max||0))||0:0);
+  return shafaLink("Шукати на Shafa ↗",shafaUrl(q,{gender:genOf(it),max}))}
+/* У фільтрах, коли вибрано бренд: ті самі написання, що й для OLX (основна назва + запити з помилками), кожне — окреме посилання. */
+function shafaVariants(b){
+  const max=Math.max(...b.want.map(x=>x.max||0))||0,g=F.gender||"";
+  const qs=[...new Set([b.name].concat(b.q||[]))];
+  return qs.map(q=>shafaLink(q,shafaUrl(q,{gender:g,max}),"sv"))}
 
 function card(it){
   const s=it.status||"new",[lbl,c]=isArch(it)?ST.archive:(ST[s]||ST.new);
@@ -398,9 +405,9 @@ function card(it){
   const br=BRANDS.find(x=>x.id===brandOf(it)),ct=CATS.find(x=>x.id===catOf(it)),gd=GENDERS.find(x=>x.id===genOf(it));
   const tg_=[br&&br.name,ct&&ct.name,gd&&gd.name,it.size].filter(Boolean).join(" · ");if(tg_)b.append(h("div","tags",tg_));
   const a=h("a","lnk","Відкрити на OLX ↗");a.href=it.url;a.onclick=e=>{if(tg){e.preventDefault();tg.openLink(it.url)}};a.target="_blank";a.rel="noopener";b.append(a);
+  if(s==="new")b.append(shafaBox(it));
   if(grp(it)==="photo")b.append(photoPack(it));
   if(["new","q1","wait","reply"].includes(s)&&!isArch(it))b.append(calcBox(it),torgBox(it));
-  if(s==="new")b.append(shafaBox(it));
   if(s==="photo_ok"&&it.listedAt){const x=h("div","since","Виставлено на Vinted "+new Date(it.listedAt).toLocaleDateString("uk-UA")+" ");
     const u=h("button",null,"скасувати");u.type="button";u.style.cssText="border:0;background:none;color:var(--accent);padding:0;font:inherit;text-decoration:underline;cursor:pointer";u.onclick=()=>unlist(it);x.append(u);b.append(x)}
   if(it.sentAt&&(s==="wait"||s==="ask2"||s==="reply"))b.append(h("div","since","Надіслано "+ago(it.sentAt)+" тому"));
@@ -434,7 +441,8 @@ function render(){
     const x=h("button","chip");x.type="button";x.setAttribute("aria-pressed",String(sf===k));
     if(c){const d=h("i");d.style.background=c;x.append(d)}x.append(t," ",h("b",null,String(n)));x.onclick=()=>{sf=k;render()};ch.append(x)}
   const bsel=BRANDS.find(b=>b.id===F.brand),vb=$("variants");vb.hidden=!bsel;vb.replaceChildren();
-  if(bsel){vb.append("Шукати на OLX:");bsel.v.forEach(v=>vb.append(h("span",null,v)));vb.append(h("div",null,"Беремо: "+bsel.note))}
+  if(bsel){vb.append("Шукати на OLX:");bsel.v.forEach(v=>vb.append(h("span",null,v)));vb.append(h("div",null,"Беремо: "+bsel.note));
+    const sr=h("div","variants");sr.append("Шукати на Shafa (спершу нові, до "+Math.max(...bsel.want.map(x=>x.max||0))+" ₴):",...shafaVariants(bsel));vb.append(sr)}
   const act=Object.values(F).filter(v=>v!=="").length;$("fcount").textContent=act?"· "+act:"";
   /* «Усі» не показує оголошення з «Підтвердити фото» — вони лише у своїй вкладці */
   /* У «Усі» вещі в черзі (q1) не показуємо — вони тільки в «Чекаємо» */
