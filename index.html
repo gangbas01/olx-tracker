@@ -310,10 +310,7 @@ function photoPack(it){
     return /#/.test(body)?body:(body+"\n\n"+tagStr).trim()};
   const r1=h("div","row");r1.append(copyBtn("Копіювати назву",()=>firstLine(ta.value)||title),copyBtn("Копіювати опис",()=>restText(ta.value)));
   const r2=h("div","row");
-  /* Пошук на Vinted по-італійськи: бренд + тип вещі італійською */
-  const IT_CAT={jacket:"giacca",jeans:"jeans",tshirt:"maglietta",sweater:"felpa",shoes:"sneakers"};
-  const q=encodeURIComponent([br&&br.name,ct&&IT_CAT[ct.id]].filter(Boolean).join(" "));
-  const vl=h("a","lnk","Шукати на Vinted ↗");vl.href="https://www.vinted.it/catalog?search_text="+q;vl.target="_blank";vl.rel="noopener";
+  const vl=vintedBox(it);
   const calcEl=h("div","calcwrap");const renderCalc=()=>calcEl.replaceChildren(calcBox(it));renderCalc();
   /* Головне зверху: фото, потім «Копіювати назву / опис», далі решта */
   r1.classList.add("main");
@@ -396,6 +393,21 @@ const viaGo=url=>new URL("go.html?u="+encodeURIComponent(url),location.href).hre
 function shafaLink(text,url,cls){
   const a=h("a",cls||"lnk",text);a.href=IOS?viaGo(url):url;a.target="_blank";a.rel="noopener";
   a.onclick=e=>{if(tg){e.preventDefault();tg.openLink(viaGo(url))}};return a}
+/* Пошук на Vinted (vinted.it): бренд латиницею + тип речі італійською, розділ за статтю, ціна від 15 € (відсікає ремені, CD та інше сміття).
+   На iPhone посилання vinted.it перехоплює застосунок Vinted і псує пошук (у рядку з'являються «+», фільтри губляться),
+   тому з Telegram і на iOS відкриваємо через go.html — як для Shafa. Перевірено 10.12.2026. */
+const VINTED_CAT={jacket:"giacca",jeans:"jeans",tshirt:"t-shirt",sweater:"felpa",shoes:"scarpe"};
+const VINTED_GEN={m:5,w:1904}; /* Vinted: Uomo = 5, Donna = 1904 */
+const vintedQ=q=>shafaQ(q).replace(/['’`]/g,"").replace(/[^A-Za-z0-9 \-]/g," ").replace(/\s+/g," ").trim();
+function vintedUrl(q,o={}){
+  let u="https://www.vinted.it/catalog?search_text="+encodeURIComponent(vintedQ(q));
+  if(VINTED_GEN[o.gender])u+="&catalog[]="+VINTED_GEN[o.gender];
+  u+="&price_from="+(o.min||15)+"&currency=EUR";
+  return u}
+function vintedBox(it){
+  const br=BRANDS.find(x=>x.id===brandOf(it)),ct=VINTED_CAT[catOf(it)];
+  const q=[br?br.name:it.title.split(/\s+/).slice(0,3).join(" "),ct].filter(Boolean).join(" ");
+  return shafaLink("Шукати на Vinted ↗",vintedUrl(q,{gender:genOf(it)}))}
 /* На картці: бренд + тип речі, розділ за статтю, стеля ціни з правил бренду. */
 function shafaBox(it){
   const br=BRANDS.find(x=>x.id===brandOf(it)),w=variantOf(it),ct=SHAFA_CAT[catOf(it)];
