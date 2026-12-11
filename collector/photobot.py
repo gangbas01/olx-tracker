@@ -36,7 +36,7 @@
   PHOTO_BG            0 — не міняти фон у безкоштовному режимі навіть якщо є rembg
 """
 import base64, datetime, io, json, os, pathlib, random, re, shutil, string, subprocess, sys, time
-import threading, urllib.error, urllib.parse, urllib.request
+import queue, threading, urllib.error, urllib.parse, urllib.request
 import uuid
 
 from PIL import Image, ImageFilter, ImageOps, ImageStat
@@ -107,6 +107,17 @@ OLX_RE = re.compile(r"\b(ID[0-9A-Za-z]{4,})\b")
 
 
 LOG_FILE = pathlib.Path.home() / "olx-photobot.log"
+
+# drafts.json і гілку photo-drafts змінюють і обробник черги (окремий потік), і кнопки в чаті
+DB_LOCK = threading.RLock()
+
+
+def locked(fn):
+    def wrap(*a, **kw):
+        with DB_LOCK:
+            return fn(*a, **kw)
+    wrap.__name__ = fn.__name__
+    return wrap
 
 
 def log(*a):
@@ -433,6 +444,7 @@ def new_id():
     return datetime.datetime.now().strftime("p%y%m%d-%H%M%S-") + "".join(random.choices(string.ascii_lowercase, k=3))
 
 
+@locked
 def delete_item(did):
     db = load_db()
     before = len(db["items"])
@@ -445,6 +457,7 @@ def delete_item(did):
     return True
 
 
+@locked
 def expire():
     db = load_db()
     cut = (datetime.datetime.now() - datetime.timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
@@ -470,7 +483,8 @@ def handle_group(group):
     did = new_id()
     folder = PHOTO_DIR / did
     folder.mkdir(parents=True)
-    say(f"Отримав {len(group['photos'])} фото, обробляю" + (" і пишу тексти…" if GEMINI_KEY else "…"))
+    left = WORK.qsize()
+    say(f"Обробляю річ ({len(group['photos'])} фото)" + (f", ще {left} у черзі" if left else "") + "…")
     notes, got = [], []  # got: (n, im, keep)
     for n, ph in enumerate(group["photos"][:MAX_PHOTOS], 1):
         try:
@@ -529,14 +543,15 @@ def handle_group(group):
             "caption": caption, "olx": olx, "photos": photos, "text": text, "status": "new",
             "size": size_from(caption) or norm_size((text or {}).get("size")),
             "gender": gender_from((text or {}).get("gender")), "price": None}
-    db = load_db()
-    db["items"].insert(0, item)
-    save_db(db)
-    try:
-        publish("photo-drafts")
-    except Exception as e:
-        say(f"Обробив, але не зміг зберегти на GitHub: {e}\nСпробую разом із наступною річчю.")
-        return
+    with DB_LOCK:
+        db = load_db()
+        db["items"].insert(0, item)
+        save_db(db)
+        try:
+            publish("photo-drafts")
+        except Exception as e:
+            say(f"Обробив, але не зміг зберегти на GitHub: {e}\nСпробую разом із наступною річчю.")
+            return
     # результат у чат: альбом фото (по 10), потім картка з кнопками
     for i in range(0, len(previews), 10):
         part = previews[i:i + 10]
@@ -548,8 +563,12 @@ def handle_group(group):
            {f"f{k}": (f"{k}.jpg", p.read_bytes()) for k, p in enumerate(part)}, timeout=120)
     r = say(card_text(item, notes), reply_markup=card_kb(item))
     if r:
-        item["msg"] = r.get("message_id")
-        save_db(db)
+        with DB_LOCK:
+            db = load_db()
+            for i in db["items"]:
+                if i["id"] == did:
+                    i["msg"] = r.get("message_id")
+            save_db(db)
 
 
 # ---------- Картка речі в чаті: розмір, стать, ціна → «В чернетку» ----------
@@ -663,6 +682,7 @@ def refresh_card(item, chat_msg_id=None):
                                "reply_markup": card_kb(item)})
 
 
+@locked
 def on_card(cb):
     """Натискання кнопок картки. Повертає текст підказки для answerCallbackQuery."""
     parts = (cb.get("data") or "").split(":")
@@ -702,6 +722,7 @@ def on_card(cb):
     return hint
 
 
+@locked
 def on_await_text(text):
     """Відповідь на «Інший розмір» / «Своя ціна». True — текст використано."""
     if not AWAIT:
@@ -817,6 +838,25 @@ def photo_of(msg):
     return None
 
 
+WORK = queue.Queue()  # готові альбоми: обробляються по одному у фоні, бот тим часом приймає нові
+
+
+def worker():
+    while True:
+        g = WORK.get()
+        try:
+            handle_group(g)
+        except Exception as e:
+            log("помилка:", e)
+            say(f"Помилка обробки: {e}\nНадішліть цей альбом ще раз.")
+            try:
+                expire()  # прибрати недороблену папку, щоб вона не потрапила на GitHub
+            except Exception as e2:
+                log("expire:", e2)
+        finally:
+            WORK.task_done()
+
+
 def main():
     if not TOKEN:
         sys.exit("TG_TOKEN не задано (див. ~/.olx-env)")
@@ -826,7 +866,10 @@ def main():
         {"command": "list", "description": "Останні речі з фото"},
         {"command": "help", "description": "Як користуватися"}]})
     log("бот запущено;", "тексти Gemini: " + ", ".join(GEM_MODELS) if GEMINI_KEY else "без ключа Gemini — лише фото")
-    offset, group, last_expire = None, None, 0
+    threading.Thread(target=worker, daemon=True).start()
+    # Альбоми, що ще збираються: ключ — media_group_id альбому Telegram (кожен альбом — окрема річ).
+    # Фото без альбому, надіслані підряд з паузою < GROUP_SEC, — одна річ.
+    offset, last_expire, groups, order = None, 0, {}, []
     while True:
         if time.time() - last_expire > 6 * 3600:
             try:
@@ -834,7 +877,7 @@ def main():
             except Exception as e:
                 log("expire:", e)
             last_expire = time.time()
-        wait = 25 if not group else max(1, int(GROUP_SEC - (time.time() - group["ts"])) + 1)
+        wait = 25 if not groups else max(1, int(min(GROUP_SEC - (time.time() - g["ts"]) for g in groups.values())) + 1)
         q = {"timeout": wait, "allowed_updates": ["message", "callback_query"]}
         if offset:
             q["offset"] = offset
@@ -869,35 +912,42 @@ def main():
                 m = KEEP_RE.search(cap)
                 if m:
                     keep = m.group(0).lower()
-                group = group or {"photos": [], "captions": []}
-                group["photos"].append({"file_id": fid, "keep": keep})
+                key = msg.get("media_group_id") or "solo"
+                if key not in groups:
+                    groups[key] = {"photos": [], "captions": []}
+                    order.append(key)
+                g = groups[key]
+                g["photos"].append({"file_id": fid, "keep": keep})
                 if cap and not keep:
-                    group["captions"].append(cap)
-                group["ts"] = time.time()
+                    g["captions"].append(cap)
+                g["ts"] = time.time()
+                # новий альбом почався — попередні окремі фото вже повна річ
+                if key != "solo" and "solo" in groups:
+                    WORK.put(groups.pop("solo"))
+                    order.remove("solo")
             elif msg.get("text") and not msg["text"].startswith("/") and on_await_text(msg["text"]):
                 pass
             elif msg.get("text"):
                 rest = handle_text(msg["text"])
-                if rest and group:
-                    group["captions"].append(rest)
-                    group["ts"] = time.time()
+                if rest and order:
+                    g = groups[order[-1]]  # текст — підпис до останньої речі
+                    g["captions"].append(rest)
+                    g["ts"] = time.time()
                 elif rest:
                     say("Спершу надішліть фото. /help — як користуватися.")
         try:
             check_downloads()
         except Exception as e:
             log("збір:", e)
-        if group and time.time() - group["ts"] >= GROUP_SEC:
-            g, group = group, None
-            try:
-                handle_group(g)
-            except Exception as e:
-                log("помилка:", e)
-                say(f"Помилка обробки: {e}\nНадішліть цей альбом ще раз.")
-                try:
-                    expire()  # прибрати недороблену папку, щоб вона не потрапила на GitHub
-                except Exception as e2:
-                    log("expire:", e2)
+        for key in list(order):
+            g = groups[key]
+            # альбом Telegram приходить за секунди; окремі фото чекаємо GROUP_SEC
+            if time.time() - g["ts"] >= (4 if key != "solo" else GROUP_SEC):
+                WORK.put(groups.pop(key))
+                order.remove(key)
+                n = WORK.qsize()
+                if n > 1:
+                    say(f"Прийняв річ, у черзі {n}. Результати надсилатиму по одній.")
 
 
 def test(src, dst):
