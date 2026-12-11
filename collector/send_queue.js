@@ -24,18 +24,18 @@
     for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     return JSON.parse(new TextDecoder().decode(u8));
   }
+  /* Лише оголошення OLX з ID; адреси — тільки шляхи www.olx.ua/d/…/obyavlenie/…, нічого стороннього не відкриваємо. */
+  const clean = l => (Array.isArray(l) ? l : []).filter(x => x && /^[A-Za-z0-9]{4,16}$/.test(x.id || "") &&
+    /^\/d\/(uk\/)?obyavlenie\/[A-Za-z0-9\-]+\.html$/.test(x.p || ""));
   let list = [];
   const m = location.hash.match(/olxq=([A-Za-z0-9_\-]+)/);
   try {
     if (m) {
-      list = decode(m[1]);
+      list = clean(decode(m[1]));
       localStorage.setItem(KEY, JSON.stringify(list));
       history.replaceState(null, "", location.pathname + location.search);
-    } else list = JSON.parse(localStorage.getItem(KEY) || "[]");
+    } else list = clean(JSON.parse(localStorage.getItem(KEY) || "[]"));
   } catch (e) { list = []; }
-  /* Лише оголошення OLX з ID; адреси збираємо самі — нічого стороннього не відкриваємо. */
-  list = (Array.isArray(list) ? list : []).filter(x => x && /^[A-Za-z0-9]{4,16}$/.test(x.id || "") &&
-    /^\/d\/(uk\/)?obyavlenie\/[a-z0-9\-]+\.html$/.test(x.p || ""));
 
   /* ---- формулювання: привітання + питання, щоразу інша пара ---- */
   const hr = new Date().getHours();
