@@ -72,7 +72,7 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
     const b=el("div","b");
     const title=(it.olx&&it.olx.title)||it.caption||"Без підпису";
     b.append(el("div","t",title));
-    const meta=[it.created,it.photos.length+" фото",it.olx&&it.olx.price?it.olx.price+" ₴ на OLX":"",vp?"≈ €"+vp+" для Vinted":"",PST[s][0]].filter(Boolean);
+    const meta=[it.created,it.photos.length+" фото",it.size?"розмір "+it.size:"",it.price?"€"+it.price:"",it.olx&&it.olx.price?it.olx.price+" ₴ на OLX":"",vp?"≈ €"+vp+" для Vinted":"",PST[s][0]].filter(Boolean);
     b.append(el("div","tags",meta.join(" · ")));
     if(it.caption&&it.olx&&it.olx.title)b.append(el("div","tags","Підпис: "+it.caption));
     const notes=it.photos.map((p,i)=>p.note?"фото "+(i+1)+": "+p.note:"").filter(Boolean);
@@ -102,7 +102,7 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
     const cnt=k=>pitems.filter(i=>(i.ps||"none")===k).length;
     const ch=$("pchips");ch.replaceChildren();
     for(const [k,n] of F){const x=el("button","chip");x.type="button";x.setAttribute("aria-pressed",String(pf===k));x.append(n+" ",el("b",null,String(cnt(k))));x.onclick=()=>{pf=k;prender()};ch.append(x)}
-    $("pinfo").textContent="Тап по фото — оброблене ↔ оригінал. Оновлено: "+(updated||"—")+". Фото видаляються з GitHub через 21 день або кнопкою «Видалити» в чаті бота.";
+    $("pinfo").textContent="Чергу для Vinted ставить кнопка «В чернетку» в чаті бота. Тап по фото — оброблене ↔ оригінал. Оновлено: "+(updated||"—")+". Фото видаляються з GitHub через 21 день або кнопкою «Видалити» в чаті бота.";
     const list=pitems.filter(i=>(i.ps||"none")===pf);
     $("pgrid").replaceChildren(...(list.length?list.map(card):[el("div","empty",pf==="none"?"Надішліть фото речі боту — вона з'явиться тут":"Нічого немає")]));
     const n=cnt("q");pq.hidden=!n;pq.firstChild.textContent="Фото в черзі на чернетку: "+n;
@@ -117,7 +117,7 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
     try{
       const d=await getDrafts();pitems=d.items||[];updated=d.updated||"";
       const sv=typeof store!=="undefined"?await store.getAll(pitems.flatMap(i=>["ph_"+i.id,"pc_"+i.id])):{};
-      pitems.forEach(i=>{i.ps=sv["ph_"+i.id]||"none";i.pc=sv["pc_"+i.id]||""});
+      pitems.forEach(i=>{i.ps=sv["ph_"+i.id]||(i.status&&i.status!=="new"?i.status:"none");i.pc=sv["pc_"+i.id]||""});
     }catch(e){$("pgrid").replaceChildren(el("div","empty","Ще немає фото від бота (або не вдалося завантажити drafts.json)"));return}
     prender();
   }
