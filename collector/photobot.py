@@ -36,7 +36,7 @@
   PHOTO_BG            0 — не міняти фон у безкоштовному режимі навіть якщо є rembg
 """
 import base64, datetime, io, json, os, pathlib, random, re, shutil, string, subprocess, sys, time
-import urllib.error, urllib.parse, urllib.request
+import threading, urllib.error, urllib.parse, urllib.request
 import uuid
 
 from PIL import Image, ImageFilter, ImageOps, ImageStat
@@ -525,12 +525,67 @@ def handle_group(group):
 HELP = ("Надішліть альбом фото однієї речі. Підпис — ID або посилання OLX чи короткий опис.\n"
         "Фото бирки, складу чи дефекту підпишіть «бирка» / «склад» / «дефект» — його не оброблятиму.\n"
         "Результат з'явиться у трекері на вкладці «Фото».\n\n"
+        "/collect — як запустити збір OLX\n"
         "/list — останні речі\n/del <id> — видалити фото речі з GitHub")
+
+
+# ---------- Збір OLX ----------
+# Пошук іде у вашому браузері (закладка «Збір OLX» на www.olx.ua, collector/bookmarklet.txt):
+# напряму OLX відповідає 403. Закладка кладе olx-found.json у «Завантаження», бот його помічає,
+# зливає в items.json і пушить (collector/collect_run.py), потім пише підсумок.
+
+COLLECT_LOCK = threading.Lock()
+TRACKER_URL = "https://gangbas01.github.io/olx-tracker/"
+COLLECT_HOWTO = ("Збір OLX: на комп'ютері відкрийте www.olx.ua у Chrome і натисніть закладку «Збір OLX» "
+                 "на панелі закладок. Через 3–10 хвилин браузер збереже файл, а я сам додам нові оголошення "
+                 "в трекер і напишу підсумок. Комп'ютер і цей бот мають бути увімкнені.")
+
+
+def _save_job(path):
+    import collect_run  # collector/collect_run.py
+    try:
+        r = collect_run.save(path)
+        path.unlink(missing_ok=True)
+        msg = f"Збір OLX збережено.\n{r['line']}"
+        if r["new"]:
+            msg += "\n\nТрекер оновиться за хвилину-дві (якщо відкритий — закрийте й відкрийте знову)."
+        say(msg, reply_markup={"inline_keyboard": [[{"text": "Відкрити трекер", "web_app": {"url": TRACKER_URL}}]]})
+        log("збір:", r["line"])
+    except Exception as e:
+        log("збір: помилка", e)
+        try:  # перейменувати, щоб не обробляти той самий файл по колу
+            path.rename(path.with_name(time.strftime("olx-zbir-pomylka-%m%d-%H%M%S.json")))
+        except Exception:
+            pass
+        say(f"Збір OLX не вдалося зберегти: {e}"[:4000])
+    finally:
+        COLLECT_LOCK.release()
+
+
+def check_downloads():
+    """Новий файл збору в «Завантаженнях» → зберегти у фоні (бот тим часом приймає фото)."""
+    sys.path.insert(0, str(ROOT / "collector"))
+    import collect_run
+    files = collect_run.pending()
+    if not files:
+        return
+    path = files[0]
+    try:  # браузер ще пише файл?
+        if time.time() - path.stat().st_mtime < 3:
+            return
+    except OSError:
+        return
+    if not COLLECT_LOCK.acquire(blocking=False):
+        return
+    say("Бачу новий збір OLX, додаю в трекер…")
+    threading.Thread(target=_save_job, args=(path,), daemon=True).start()
 
 
 def handle_text(text):
     t = text.strip()
-    if t.startswith("/start") or t.startswith("/help"):
+    if t.startswith("/collect") or t == "/start collect" or t.lower() in ("збір", "сбор"):
+        say(COLLECT_HOWTO)
+    elif t.startswith("/start") or t.startswith("/help"):
         say(HELP)
     elif t.startswith("/list"):
         items = load_db()["items"][:15]
@@ -560,6 +615,10 @@ def main():
     if not TOKEN:
         sys.exit("TG_TOKEN не задано (див. ~/.olx-env)")
     repo_init()
+    tg("setMyCommands", {"commands": [
+        {"command": "collect", "description": "Як запустити збір OLX"},
+        {"command": "list", "description": "Останні речі з фото"},
+        {"command": "help", "description": "Як користуватися"}]})
     log("бот запущено;", "тексти Gemini: " + ", ".join(GEM_MODELS) if GEMINI_KEY else "без ключа Gemini — лише фото")
     offset, group, last_expire = None, None, 0
     while True:
@@ -610,6 +669,10 @@ def main():
                     group["ts"] = time.time()
                 elif rest:
                     say("Спершу надішліть фото. /help — як користуватися.")
+        try:
+            check_downloads()
+        except Exception as e:
+            log("збір:", e)
         if group and time.time() - group["ts"] >= GROUP_SEC:
             g, group = group, None
             try:

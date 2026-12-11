@@ -11,8 +11,10 @@
 // Повідомлення лише вам у бота. Продавцям бот нічого не пише.
 import fs from "node:fs";
 import vm from "node:vm";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("../", import.meta.url).pathname;
+// fileURLToPath, а не .pathname: на Windows .pathname дає "/C:/..." і файли не читаються
+const root = fileURLToPath(new URL("../", import.meta.url));
 const R = vm.runInNewContext(fs.readFileSync(root + "rules.js", "utf8") +
   "\n;({BRANDS,variantOf,fits,brandOf,vintedMedian,profitEur})", {});
 
