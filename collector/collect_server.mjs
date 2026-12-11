@@ -2,8 +2,10 @@
 // але без браузера. Результат — found.json для merge.py.
 import fs from "node:fs";
 import vm from "node:vm";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("../", import.meta.url).pathname;
+// fileURLToPath, а не .pathname: на Windows .pathname дає "/C:/..." і файли не читаються
+const root = fileURLToPath(new URL("../", import.meta.url));
 const rulesSrc = fs.readFileSync(root + "rules.js", "utf8");
 const R = vm.runInNewContext(rulesSrc + "\n;({BRANDS,brandByTitle,sizesOf,fits,nq})", {});
 const { BRANDS, brandByTitle, sizesOf, fits, nq } = R;

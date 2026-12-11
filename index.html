@@ -99,10 +99,14 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
 .plan .meta{font-size:12px;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .plan .meta .btn{flex:none;padding:5px 9px;font-size:12px}
 .plan[hidden]{display:none}
+.collectbar{display:flex;align-items:center;gap:8px;margin:0 0 8px}
+.collectbar .btn{flex:none;padding:7px 12px}
+.collectbar small{color:var(--muted,#888);font-size:12px}
 </style>
 </head>
 <body>
 <div class="wrap">
+  <div class="collectbar"><button class="btn" id="collectbtn" type="button">🔄 Запустити збір OLX</button><small id="collectinfo"></small></div>
   <div class="chips" id="chips"></div>
   <details id="filters">
     <summary>Фільтри <span id="fcount" style="color:var(--accent);font-weight:600"></span></summary>
@@ -131,6 +135,11 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
 
 <script>
 const tg=window.Telegram&&Telegram.WebApp; if(tg){tg.ready();tg.expand()}
+/* Кнопка збору: відкриває чат бота з командою /start collect. Фото-бот на комп'ютері (collector/photobot.py)
+   запускає збір і сам пише результат. Комп'ютер має бути увімкнений. */
+const BOT_COLLECT="https://t.me/my88_olx77_tracker_bot?start=collect";
+document.getElementById("collectbtn").onclick=()=>{
+  if(tg&&tg.openTelegramLink)tg.openTelegramLink(BOT_COLLECT);else window.open(BOT_COLLECT,"_blank")};
 const CATS=[
  {id:"jacket",name:"Куртки",kw:["куртк","пухов","вітрівк","вітровк","ветровк","парк","jacket","анорак"]},
  {id:"jeans",name:"Джинси / штани",kw:["джинс","jeans","штани","штаны","брюк","pants"]},
@@ -502,6 +511,7 @@ function gate(){return new Promise(res=>{
     else{err.textContent="Невірний код";inp.value="";inp.focus()}};
 });}
 gate().then(()=>fetch("items.json?"+Date.now())).then(r=>r.json()).then(async d=>{
+  {const last=d.reduce((m,i)=>i.added>m?i.added:m,"");if(last)$("collectinfo").textContent="нові додано: "+last.split("-").reverse().join(".")}
   items=d;const st=await store.getAll(d.flatMap(i=>["s_"+i.id,"t_"+i.id,"l_"+i.id]).concat(["plan_sold"]));
   planSold=+st.plan_sold||0;
   try{VITEMS=(await (await fetch("vinted.json?"+Date.now())).json()).items||[]}catch(e){}

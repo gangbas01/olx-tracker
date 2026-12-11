@@ -36,7 +36,7 @@
   PHOTO_BG            0 — не міняти фон у безкоштовному режимі навіть якщо є rembg
 """
 import base64, datetime, io, json, os, pathlib, random, re, shutil, string, subprocess, sys, time
-import urllib.error, urllib.parse, urllib.request
+import threading, urllib.error, urllib.parse, urllib.request
 import uuid
 
 from PIL import Image, ImageFilter, ImageOps, ImageStat
@@ -525,12 +525,53 @@ def handle_group(group):
 HELP = ("Надішліть альбом фото однієї речі. Підпис — ID або посилання OLX чи короткий опис.\n"
         "Фото бирки, складу чи дефекту підпишіть «бирка» / «склад» / «дефект» — його не оброблятиму.\n"
         "Результат з'явиться у трекері на вкладці «Фото».\n\n"
+        "/collect — запустити збір OLX зараз (те саме, що кнопка в трекері)\n"
         "/list — останні речі\n/del <id> — видалити фото речі з GitHub")
+
+
+# ---------- Збір OLX за кнопкою ----------
+
+COLLECT_LOCK = threading.Lock()
+TRACKER_URL = "https://gangbas01.github.io/olx-tracker/"
+
+
+def _collect_job():
+    import collect_run  # collector/collect_run.py
+    t0 = time.time()
+    try:
+        r = collect_run.run(progress=lambda s: log("збір:", s))
+        mins = max(1, round((time.time() - t0) / 60))
+        msg = f"Збір OLX готовий за {mins} хв.\n{r['line']}"
+        if r["new"]:
+            msg += "\n\nТрекер оновиться за хвилину-дві (якщо відкритий — закрийте й відкрийте знову)."
+        if r["errors"]:
+            msg += "\n\nЧастина запитів не пройшла:\n" + "\n".join(r["errors"])
+        say(msg, reply_markup={"inline_keyboard": [[{"text": "Відкрити трекер", "web_app": {"url": TRACKER_URL}}]]})
+        log("збір:", r["line"])
+    except Exception as e:
+        log("збір: помилка", e)
+        say(f"Збір OLX не вдався: {e}"[:4000], reply_markup={"inline_keyboard": [[
+            {"text": "Спробувати ще раз", "callback_data": "collect"}]]})
+    finally:
+        COLLECT_LOCK.release()
+
+
+def start_collect():
+    """Запускає збір у фоні, щоб бот тим часом приймав фото. Два збори одночасно не йдуть."""
+    if not COLLECT_LOCK.acquire(blocking=False):
+        say("Збір уже йде, дочекайтесь повідомлення про результат.")
+        return False
+    say("Запускаю збір OLX. Це займає 5–15 хвилин, напишу, коли закінчу.")
+    sys.path.insert(0, str(ROOT / "collector"))
+    threading.Thread(target=_collect_job, daemon=True).start()
+    return True
 
 
 def handle_text(text):
     t = text.strip()
-    if t.startswith("/start") or t.startswith("/help"):
+    if t.startswith("/collect") or t == "/start collect" or t.lower() in ("збір", "сбор"):
+        start_collect()
+    elif t.startswith("/start") or t.startswith("/help"):
         say(HELP)
     elif t.startswith("/list"):
         items = load_db()["items"][:15]
@@ -560,6 +601,10 @@ def main():
     if not TOKEN:
         sys.exit("TG_TOKEN не задано (див. ~/.olx-env)")
     repo_init()
+    tg("setMyCommands", {"commands": [
+        {"command": "collect", "description": "Запустити збір OLX"},
+        {"command": "list", "description": "Останні речі з фото"},
+        {"command": "help", "description": "Як користуватися"}]})
     log("бот запущено;", "тексти Gemini: " + ", ".join(GEM_MODELS) if GEMINI_KEY else "без ключа Gemini — лише фото")
     offset, group, last_expire = None, None, 0
     while True:
@@ -584,6 +629,10 @@ def main():
                 if str(cb["from"]["id"]) != CHAT:
                     continue
                 d = cb.get("data") or ""
+                if d == "collect":
+                    tg("answerCallbackQuery", {"callback_query_id": cb["id"], "text": "Запускаю збір"})
+                    start_collect()
+                    continue
                 ok = d.startswith("del:") and delete_item(d[4:])
                 tg("answerCallbackQuery", {"callback_query_id": cb["id"],
                                            "text": "Фото видалено" if ok else "Вже видалено"})
