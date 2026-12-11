@@ -489,10 +489,26 @@ function sendQueue(){
   yes.onclick=()=>{const sel=boxes.filter(b=>b[1].checked).map(([it])=>{let p="";try{p=new URL(it.url).pathname}catch(e){}
       return{id:String(it.id),p,t:(it.title||"").slice(0,50)}}).filter(x=>x.p);
     const url=OLX_HOME+"#olxq="+b64u(sel);m.remove();
-    if(tg&&tg.openLink)tg.openLink(url);else window.open(url,"_blank");
-    toast("Відкрив OLX. Натисніть там закладку «Черга OLX» → «Почати»")};
+    const phone=(tg&&["android","ios"].includes(tg.platform))||/Android|iPhone|iPad/i.test(navigator.userAgent);
+    if(!phone){if(tg&&tg.openLink)tg.openLink(url);else window.open(url,"_blank")}
+    queueHowto(phone)};
   act.append(yes,no);c.append(act,h("p",null,"Пише закладка «Черга OLX» на www.olx.ua на комп'ютері (як «Збір OLX»). Після відправки бот сам позначить «Надіслано»."));
   document.body.append(m)}
+/* Після «Так, надіслати»: сам OLX нічого не пише — пише закладка «Черга OLX», її треба натиснути на відкритій сторінці OLX. */
+const ZBIR_URL="https://gangbas01.github.io/olx-tracker/zbir.html";
+function queueHowto(phone){
+  const m=h("div","qmodal"),c=h("div");m.append(c);m.onclick=e=>{if(e.target===m)m.remove()};
+  if(phone){c.append(h("h3",null,"Надсилання працює лише з комп'ютера"),
+    h("p",null,"Пише закладка «Черга OLX» у Chrome на комп'ютері. Відкрийте трекер у Telegram на комп'ютері і натисніть «📨 Надіслати чергу» там."))}
+  else{c.append(h("h3",null,"Ще один крок на OLX"));
+    const ol=h("ol");ol.style.cssText="margin:6px 0 6px 18px;padding:0;font-size:14px;line-height:1.5";
+    ["У Chrome відкрилась сторінка OLX. Сама вона нічого не надсилає.",
+     "Натисніть там на панелі закладок «Черга OLX» (не «Збір OLX»).",
+     "Праворуч унизу з'явиться список — натисніть «Почати». Вкладку не закривайте, поки не буде «Готово»."].forEach(t=>ol.append(h("li",null,t)));
+    c.append(ol,h("p",null,"Немає закладки «Черга OLX»? Відкрийте сторінку нижче й перетягніть синю кнопку «Черга OLX» на панель закладок (Ctrl+Shift+B показує панель). Потім знову «📨 Надіслати чергу»."))}
+  const act=h("div","act"),ok=h("button","btn","Зрозуміло"),add=h("button","btn g","Додати закладку");ok.type=add.type="button";
+  ok.onclick=()=>m.remove();add.onclick=()=>{if(tg&&tg.openLink)tg.openLink(ZBIR_URL);else window.open(ZBIR_URL,"_blank")};
+  act.append(ok);if(!phone)act.append(add);c.append(act);document.body.append(m)}
 $("qsend").onclick=sendQueue;
 
 function render(){
