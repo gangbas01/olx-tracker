@@ -1,0 +1,1 @@
+javascript:(async()=>{if(window.__olxSend&&window.__olxSend.running)return;try{const r=await fetch("https://raw.githubusercontent.com/gangbas01/olx-tracker/main/collector/send_queue.js?"+Date.now());(0,eval)(await r.text())}catch(e){alert("Черга OLX: не вдалося завантажити скрипт ("+e+")")}})();
