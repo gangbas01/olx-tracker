@@ -12,12 +12,15 @@
   4. node collector/deals.mjs — вигідні знахідки окремими повідомленнями (якщо є Node.js).
 Продавцям нічого не пише.
 
-Вручну: py collector/collect_run.py шлях\\до\\olx-found.json
+Так само olx-sent.json від закладки «Черга OLX» → save_sent(): позначки «Надіслано» в replies.json.
+
+Вручну: py collector/collect_run.py шлях\\до\\olx-found.json  (або olx-sent.json)
 """
 import json, os, pathlib, shutil, subprocess, sys, tempfile, time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PATTERN = "olx-found*.json"  # Chrome може дописати « (1)»
+SENT_PATTERN = "olx-sent*.json"  # закладка «Черга OLX» (collector/send_queue.js)
 
 
 def _run(cmd, timeout=300):
@@ -59,15 +62,50 @@ def download_dirs():
     return out
 
 
-def pending():
-    """Файли збору в «Завантаженнях», найстаріший першим."""
+def pending(pattern=PATTERN):
+    """Файли збору (або відправки, pattern=SENT_PATTERN) в «Завантаженнях», найстаріший першим."""
     files = []
     for d in download_dirs():
         try:
-            files += d.glob(PATTERN)
+            files += d.glob(pattern)
         except OSError:
             pass
     return sorted(files, key=lambda p: p.stat().st_mtime)
+
+
+def save_sent(path):
+    """Закладка «Черга OLX» написала продавцям → у replies.json ці оголошення стають «sent»,
+    трекер сам переводить їх зі «Запит у черзі» у «Чекаємо» (= «Надіслано»), час — справжній час відправки.
+    Наявні відповіді продавців (yes/no/reply) не перезаписуються. Повертає dict: sent, skipped, failed."""
+    data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    sent = [s for s in data.get("sent", []) if isinstance(s, dict) and s.get("id")]
+    res = {"sent": len(sent), "skipped": len(data.get("skipped", [])), "failed": len(data.get("failed", []))}
+    if not sent:
+        return res
+    for attempt in range(3):
+        sync_main()
+        p = ROOT / "replies.json"
+        rp = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"items": {}}
+        items = rp.setdefault("items", {})
+        for s in sent:
+            cur = items.get(str(s["id"]))
+            if cur and cur.get("st") != "sent":
+                continue
+            items[str(s["id"])] = {"st": "sent", "msg": "", "at": int(s.get("at") or time.time() * 1000)}
+        p.write_text(json.dumps(rp, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        if not git("diff", "--quiet", "--", "replies.json")[0]:
+            return res
+        git("add", "replies.json")
+        code, out = git("-c", "user.name=olx-pc", "-c", "user.email=olx-pc@users.noreply.github.com",
+                        "commit", "-q", "-m", f"Черга OLX: надіслано {len(sent)}")
+        if code:
+            raise RuntimeError("git commit: " + out.strip()[:200])
+        code, out = git("push", "-q", "origin", "HEAD:main", timeout=300)
+        if not code:
+            return res
+        time.sleep(5)
+    sync_main()
+    raise RuntimeError("не вдалося зберегти на GitHub (git push): " + out.strip()[:200])
 
 
 def save(path):
@@ -118,4 +156,4 @@ def save(path):
 
 
 if __name__ == "__main__":
-    print(save(sys.argv[1]))
+    print(save_sent(sys.argv[1]) if "olx-sent" in pathlib.Path(sys.argv[1]).name else save(sys.argv[1]))

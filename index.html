@@ -58,6 +58,12 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
 .queue{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center}
 .queue[hidden]{display:none}
 .queue span{flex:1;font-size:13px;font-weight:600}
+.queue .btn{flex:none;padding:8px 12px}
+.qmodal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;z-index:50}
+.qmodal>div{background:var(--surface);color:var(--fg);width:100%;max-width:520px;max-height:85vh;overflow:auto;border-radius:14px 14px 0 0;padding:14px 16px calc(14px + env(safe-area-inset-bottom))}
+.qmodal h3{margin:0 0 6px;font-size:16px}.qmodal p{margin:6px 0;font-size:13px;color:var(--muted)}
+.qmodal label{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--line);font-size:13px}
+.qmodal .act{margin-top:10px}
 .toast{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);background:var(--accent);color:var(--accent-fg);padding:8px 14px;border-radius:999px;font-size:13px;display:flex;gap:10px;align-items:center;white-space:nowrap}
 .toast .undo{border:0;background:transparent;color:var(--accent-fg);font:700 13px inherit;text-decoration:underline;cursor:pointer;padding:0}
 .btn.d{flex:none;background:transparent;color:var(--st-no);border:1px solid var(--st-no);padding:8px 9px}
@@ -131,6 +137,7 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
 </div>
 <div class="queue" id="queue" hidden>
   <span id="qtext"></span>
+  <button class="btn" id="qsend" type="button">📨 Надіслати чергу</button>
 </div>
 
 <script>
@@ -461,6 +468,31 @@ function card(it){
   if(act.children.length)b.append(act);
   el.append(b);return el}
 
+/* «Надіслати чергу»: список «Запит у черзі» → ваше підтвердження → www.olx.ua зі списком у адресі (#olxq=…, на сервер не йде).
+   Пише закладка «Черга OLX» (collector/send_queue.js) у звичайному браузері: два короткі повідомлення, щоразу інші слова,
+   паузи між продавцями. Після відправки бот на комп'ютері пише їх у replies.json як «sent» → тут вони самі йдуть у «Чекаємо». */
+function b64u(o){const u8=new TextEncoder().encode(JSON.stringify(o));let s="";u8.forEach(c=>s+=String.fromCharCode(c));
+  return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}
+function sendQueue(){
+  const q1=items.filter(i=>i.status==="q1"&&i.url);if(!q1.length)return toast("Черга порожня");
+  const m=h("div","qmodal"),c=h("div");m.append(c);m.onclick=e=>{if(e.target===m)m.remove()};
+  c.append(h("h3",null,"Написати продавцям: "+q1.length),
+    h("p",null,"Кожному — два короткі повідомлення («Добрий день!» + «Ще в наявності?» тощо, щоразу інакше), між продавцями пауза 1–2 хв. Зніміть галочку, кому не писати."));
+  const boxes=q1.map(it=>{const l=h("label"),cb=document.createElement("input");cb.type="checkbox";cb.checked=true;
+    l.append(cb,h("span",null,(it.price?it.price.toLocaleString("uk-UA")+" ₴ · ":"")+it.title));c.append(l);return[it,cb]});
+  const act=h("div","act"),yes=h("button","btn","Так, надіслати"),no=h("button","btn g","Скасувати");yes.type=no.type="button";
+  const upd=()=>{const n=boxes.filter(b=>b[1].checked).length;yes.textContent="Так, надіслати ("+n+")";yes.disabled=!n};
+  boxes.forEach(b=>b[1].onchange=upd);upd();
+  no.onclick=()=>m.remove();
+  yes.onclick=()=>{const sel=boxes.filter(b=>b[1].checked).map(([it])=>{let p="";try{p=new URL(it.url).pathname}catch(e){}
+      return{id:String(it.id),p,t:(it.title||"").slice(0,50)}}).filter(x=>x.p);
+    const url=OLX_HOME+"#olxq="+b64u(sel);m.remove();
+    if(tg&&tg.openLink)tg.openLink(url);else window.open(url,"_blank");
+    toast("Відкрив OLX. Натисніть там закладку «Черга OLX» → «Почати»")};
+  act.append(yes,no);c.append(act,h("p",null,"Пише закладка «Черга OLX» на www.olx.ua на комп'ютері (як «Збір OLX»). Після відправки бот сам позначить «Надіслано»."));
+  document.body.append(m)}
+$("qsend").onclick=sendQueue;
+
 function render(){
   /* Нові оголошення, зняті з OLX або старші за 30 днів, ховаємо самі. З чим ви вже працюєте — лишається. */
   const live=items.filter(i=>i.status!=="deleted"&&!((i.status||"new")==="new"&&stale(i)));
@@ -526,7 +558,7 @@ gate().then(()=>fetch("items.json?"+Date.now())).then(r=>r.json()).then(async d=
     if((i.status==="wait"||i.status==="ask2")&&!i.sentAt){i.sentAt=Date.now();store.set("t_"+i.id,String(i.sentAt))}
     const r=RP[i.id];if(r){i.reply=r.msg;
       if(!rk["r_"+i.id]&&(i.status==="q1"||i.status==="wait")){const to=r.st==="sent"?"wait":r.st;
-        if(to!==i.status&&ST[to]){if(to==="wait"&&!i.sentAt){i.sentAt=Date.now();store.set("t_"+i.id,String(i.sentAt))}
+        if(to!==i.status&&ST[to]){if(to==="wait"&&!i.sentAt){i.sentAt=+r.at||Date.now();store.set("t_"+i.id,String(i.sentAt))}
           i.status=to;store.set("s_"+i.id,to)}
         if(r.st!=="sent")store.set("r_"+i.id,"1")}}});
   render();setInterval(render,60000);

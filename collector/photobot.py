@@ -768,10 +768,45 @@ def _save_job(path):
         COLLECT_LOCK.release()
 
 
+def _sent_job(path):
+    import collect_run
+    try:
+        r = collect_run.save_sent(path)
+        path.unlink(missing_ok=True)
+        msg = f"Черга OLX: надіслано {r['sent']}"
+        if r["skipped"]:
+            msg += f", пропущено {r['skipped']} (знято з OLX)"
+        if r["failed"]:
+            msg += f", не вийшло {r['failed']} — вони лишились у черзі"
+        msg += ".\nУ трекері вони тепер у «Чекаємо» (оновиться за хвилину-дві)."
+        say(msg, reply_markup={"inline_keyboard": [[{"text": "Відкрити трекер", "web_app": {"url": TRACKER_URL}}]]})
+        log("черга:", msg)
+    except Exception as e:
+        log("черга: помилка", e)
+        try:
+            path.rename(path.with_name(time.strftime("olx-sent-pomylka-%m%d-%H%M%S.json")))
+        except Exception:
+            pass
+        say(f"Черга OLX: не вдалося позначити «Надіслано»: {e}"[:4000])
+    finally:
+        COLLECT_LOCK.release()
+
+
 def check_downloads():
-    """Новий файл збору в «Завантаженнях» → зберегти у фоні (бот тим часом приймає фото)."""
+    """Новий файл збору (або відправки черги) в «Завантаженнях» → зберегти у фоні (бот тим часом приймає фото)."""
     sys.path.insert(0, str(ROOT / "collector"))
     import collect_run
+    sent = collect_run.pending(collect_run.SENT_PATTERN)
+    if sent:
+        path = sent[0]
+        try:
+            if time.time() - path.stat().st_mtime < 3:
+                return
+        except OSError:
+            return
+        if COLLECT_LOCK.acquire(blocking=False):
+            threading.Thread(target=_sent_job, args=(path,), daemon=True).start()
+        return
     files = collect_run.pending()
     if not files:
         return
