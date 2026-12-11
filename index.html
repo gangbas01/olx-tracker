@@ -106,7 +106,7 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
 </head>
 <body>
 <div class="wrap">
-  <div class="collectbar"><button class="btn" id="collectbtn" type="button">🔄 Запустити збір OLX</button><small id="collectinfo"></small></div>
+  <div class="collectbar"><button class="btn" id="collectbtn" type="button">🔄 Збір OLX</button><small id="collectinfo"></small></div>
   <div class="chips" id="chips"></div>
   <details id="filters">
     <summary>Фільтри <span id="fcount" style="color:var(--accent);font-weight:600"></span></summary>
@@ -135,11 +135,13 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
 
 <script>
 const tg=window.Telegram&&Telegram.WebApp; if(tg){tg.ready();tg.expand()}
-/* Кнопка збору: відкриває чат бота з командою /start collect. Фото-бот на комп'ютері (collector/photobot.py)
-   запускає збір і сам пише результат. Комп'ютер має бути увімкнений. */
-const BOT_COLLECT="https://t.me/my88_olx77_tracker_bot?start=collect";
+/* Кнопка збору: відкриває www.olx.ua у звичайному браузері. Там натискаєте закладку «Збір OLX»
+   (collector/bookmarklet.txt): напряму, без браузера, OLX відповідає 403. Файл збору підхоплює фото-бот
+   на комп'ютері (collector/photobot.py), додає нові в трекер і пише підсумок у Telegram. */
+const OLX_HOME="https://www.olx.ua/uk/";
 document.getElementById("collectbtn").onclick=()=>{
-  if(tg&&tg.openTelegramLink)tg.openTelegramLink(BOT_COLLECT);else window.open(BOT_COLLECT,"_blank")};
+  if(tg&&tg.openLink)tg.openLink(OLX_HOME);else window.open(OLX_HOME,"_blank");
+  toast("Відкрив OLX. Натисніть там закладку «Збір OLX» — через 3–10 хв бот напише підсумок")};
 const CATS=[
  {id:"jacket",name:"Куртки",kw:["куртк","пухов","вітрівк","вітровк","ветровк","парк","jacket","анорак"]},
  {id:"jeans",name:"Джинси / штани",kw:["джинс","jeans","штани","штаны","брюк","pants"]},
