@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Закладка «Збір OLX»</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 16px;color:#222}
+.bm{display:inline-block;padding:12px 20px;border-radius:10px;background:#1f6f43;color:#fff;font-weight:700;text-decoration:none;font-size:18px;cursor:grab}
+ol li{margin:8px 0}kbd{background:#eee;border:1px solid #ccc;border-radius:4px;padding:1px 6px}</style></head>
+<body>
+<h1>Закладка «Збір OLX»</h1>
+<p>Один раз додайте цю закладку в Chrome на комп'ютері:</p>
+<ol>
+<li>Покажіть панель закладок: <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd>.</li>
+<li>Перетягніть мишкою зелену кнопку нижче на панель закладок:</li>
+</ol>
+<p><a class="bm" href="javascript:(async()=&gt;{if(window.__olx&amp;&amp;!window.__olx.done)return;const b=&quot;https://raw.githubusercontent.com/gangbas01/olx-tracker/main/&quot;;const box=document.createElement(&quot;div&quot;);box.style.cssText=&quot;position:fixed;z-index:99999;right:12px;bottom:12px;max-width:320px;padding:12px 14px;border-radius:10px;background:rgb(31,111,67);color:white;font:14px/1.4 sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.3)&quot;;box.textContent=&quot;Збір OLX: старт…&quot;;document.body.appendChild(box);window.__olxNoTg=true;try{const[r,c]=await Promise.all([fetch(b+&quot;rules.js?&quot;+Date.now()),fetch(b+&quot;collector/collect.js?&quot;+Date.now())]);(0,eval)((await r.text())+&quot;;&quot;+(await c.text()))}catch(e){box.style.background=&quot;rgb(170,51,51)&quot;;box.textContent=&quot;Збір OLX: не вдалося завантажити скрипт (&quot;+e+&quot;)&quot;;return}const t=setInterval(()=&gt;{const o=window.__olx;if(!o)return;box.textContent=&quot;Збір OLX: &quot;+o.progress+&quot; · знайдено &quot;+o.items.length+&quot; · не закривайте вкладку&quot;;if(o.done){clearInterval(t);const f=new Blob([JSON.stringify({items:o.items,gone:o.gone})],{type:&quot;application/json&quot;});const a=document.createElement(&quot;a&quot;);a.href=URL.createObjectURL(f);a.download=&quot;olx-found.json&quot;;document.body.appendChild(a);a.click();a.remove();box.textContent=&quot;Збір OLX готовий: знайдено &quot;+o.items.length+(o.errors.length?&quot;, помилок &quot;+o.errors.length:&quot;&quot;)+&quot;. Файл збережено, бот додасть нові в трекер і напише в Telegram. Вкладку можна закрити.&quot;}},3000)})();" onclick="alert('Цю кнопку не натискають тут, її перетягують на панель закладок.');return false">Збір OLX</a></p>
+<h2>Як збирати</h2>
+<ol>
+<li>Відкрийте <a href="https://www.olx.ua/uk/">www.olx.ua</a> (або кнопку «🔄 Збір OLX» у трекері).</li>
+<li>Натисніть закладку «Збір OLX». Внизу праворуч з'явиться зелене віконце з ходом збору.</li>
+<li>Через 3–10 хвилин браузер збереже файл, а бот на комп'ютері сам додасть нові оголошення в трекер і напише в Telegram.</li>
+</ol>
+<p>Комп'ютер і фото-бот мають бути увімкнені. Продавцям нічого не пишеться.</p>
+</body></html>
