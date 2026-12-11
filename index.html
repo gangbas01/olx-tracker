@@ -490,25 +490,38 @@ function sendQueue(){
       return{id:String(it.id),p,t:(it.title||"").slice(0,50)}}).filter(x=>x.p);
     const url=OLX_HOME+"#olxq="+b64u(sel);m.remove();
     const phone=(tg&&["android","ios"].includes(tg.platform))||/Android|iPhone|iPad/i.test(navigator.userAgent);
-    if(!phone){if(tg&&tg.openLink)tg.openLink(url);else window.open(url,"_blank")}
-    queueHowto(phone)};
+    queueHowto(phone,url)};
   act.append(yes,no);c.append(act,h("p",null,"Пише закладка «Черга OLX» на www.olx.ua на комп'ютері (як «Збір OLX»). Після відправки бот сам позначить «Надіслано»."));
   document.body.append(m)}
-/* Після «Так, надіслати»: сам OLX нічого не пише — пише закладка «Черга OLX», її треба натиснути на відкритій сторінці OLX. */
+/* Після «Так, надіслати»: сам OLX нічого не пише — пише закладка «Черга OLX» у Chrome.
+   Telegram може відкрити посилання у своєму вбудованому браузері (там закладок немає), тому посилання копіюємо
+   і вставляємо в адресний рядок Chrome. */
 const ZBIR_URL="https://gangbas01.github.io/olx-tracker/zbir.html";
-function queueHowto(phone){
+function copyText(t,field){
+  const ok=()=>toast("Скопійовано — вставте в адресний рядок Chrome (Ctrl+L, Ctrl+V, Enter)");
+  const old=()=>{field.focus();field.select();let r=false;try{r=document.execCommand("copy")}catch(e){}
+    r?ok():toast("Натисніть Ctrl+C — посилання виділене")};
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok,old);else old()}
+function queueHowto(phone,url){
   const m=h("div","qmodal"),c=h("div");m.append(c);m.onclick=e=>{if(e.target===m)m.remove()};
   if(phone){c.append(h("h3",null,"Надсилання працює лише з комп'ютера"),
-    h("p",null,"Пише закладка «Черга OLX» у Chrome на комп'ютері. Відкрийте трекер у Telegram на комп'ютері і натисніть «📨 Надіслати чергу» там."))}
-  else{c.append(h("h3",null,"Ще один крок на OLX"));
-    const ol=h("ol");ol.style.cssText="margin:6px 0 6px 18px;padding:0;font-size:14px;line-height:1.5";
-    ["У Chrome відкрилась сторінка OLX. Сама вона нічого не надсилає.",
-     "Натисніть там на панелі закладок «Черга OLX» (не «Збір OLX»).",
-     "Праворуч унизу з'явиться список — натисніть «Почати». Вкладку не закривайте, поки не буде «Готово»."].forEach(t=>ol.append(h("li",null,t)));
-    c.append(ol,h("p",null,"Немає закладки «Черга OLX»? Відкрийте сторінку нижче й перетягніть синю кнопку «Черга OLX» на панель закладок (Ctrl+Shift+B показує панель). Потім знову «📨 Надіслати чергу»."))}
-  const act=h("div","act"),ok=h("button","btn","Зрозуміло"),add=h("button","btn g","Додати закладку");ok.type=add.type="button";
-  ok.onclick=()=>m.remove();add.onclick=()=>{if(tg&&tg.openLink)tg.openLink(ZBIR_URL);else window.open(ZBIR_URL,"_blank")};
-  act.append(ok);if(!phone)act.append(add);c.append(act);document.body.append(m)}
+    h("p",null,"Пише закладка «Черга OLX» у Chrome на комп'ютері. Відкрийте трекер у Telegram на комп'ютері і натисніть «📨 Надіслати чергу» там."));
+    const ok=h("button","btn","Зрозуміло");ok.type="button";ok.onclick=()=>m.remove();const act=h("div","act");act.append(ok);c.append(act);
+    document.body.append(m);return}
+  c.append(h("h3",null,"Відкрийте чергу в Chrome"));
+  const ol=h("ol");ol.style.cssText="margin:6px 0 6px 18px;padding:0;font-size:14px;line-height:1.5";
+  ["Натисніть «Скопіювати посилання» нижче.",
+   "У Chrome: Ctrl+L, Ctrl+V, Enter — відкриється OLX (сам він нічого не надсилає).",
+   "Там на панелі закладок натисніть «Черга OLX», потім «Почати». Вкладку не закривайте, поки не буде «Готово»."].forEach(t=>ol.append(h("li",null,t)));
+  const f=document.createElement("textarea");f.readOnly=true;f.rows=2;f.value=url;
+  f.style.cssText="width:100%;box-sizing:border-box;font:11px monospace;border:1px solid var(--line);border-radius:8px;padding:6px;background:var(--surface2);color:var(--muted)";
+  const act=h("div","act"),cp=h("button","btn","📋 Скопіювати посилання"),cl=h("button","btn g","Закрити");cp.type=cl.type="button";
+  cp.onclick=()=>copyText(url,f);cl.onclick=()=>m.remove();act.append(cp,cl);
+  const zf=document.createElement("textarea");zf.readOnly=true;zf.rows=1;zf.value=ZBIR_URL;zf.style.cssText=f.style.cssText;
+  const zb=h("button","btn g","Скопіювати адресу сторінки із закладкою");zb.type="button";zb.onclick=()=>copyText(ZBIR_URL,zf);
+  const zact=h("div","act");zact.append(zb);
+  c.append(ol,act,f,h("p",null,"Немає закладки «Черга OLX»? Відкрийте в Chrome цю сторінку і перетягніть синю кнопку «Черга OLX» на панель закладок (Ctrl+Shift+B показує панель):"),zf,zact);
+  document.body.append(m)}
 $("qsend").onclick=sendQueue;
 
 function render(){
