@@ -490,7 +490,12 @@ function sendQueue(){
       return{id:String(it.id),p,t:(it.title||"").slice(0,50)}}).filter(x=>x.p);
     const url=OLX_HOME+"#olxq="+b64u(sel);m.remove();
     const phone=(tg&&["android","ios"].includes(tg.platform))||/Android|iPhone|iPad/i.test(navigator.userAgent);
-    queueHowto(phone,url)};
+    /* Відкрито кнопкою «📋 Трекер» у чаті бота → черга йде боту (sendData закриває трекер), далі www.olx.ua у Chrome
+       з розширенням «OLX трекер» сам покаже список. Інакше (меню/посилання) sendData не працює — показуємо посилання. */
+    if(tg&&tg.sendData&&tg.initData&&!(tg.initDataUnsafe||{}).query_id){
+      try{tg.sendData(JSON.stringify({olxq:sel.map(x=>x.id)}))}catch(e){}
+      setTimeout(()=>queueHowto(phone,url),1500)}
+    else queueHowto(phone,url)};
   act.append(yes,no);c.append(act,h("p",null,"Пише закладка «Черга OLX» на www.olx.ua на комп'ютері (як «Збір OLX»). Після відправки бот сам позначить «Надіслано»."));
   document.body.append(m)}
 /* Після «Так, надіслати»: сам OLX нічого не пише — пише закладка «Черга OLX» у Chrome.
@@ -505,10 +510,11 @@ function copyText(t,field){
 function queueHowto(phone,url){
   const m=h("div","qmodal"),c=h("div");m.append(c);m.onclick=e=>{if(e.target===m)m.remove()};
   if(phone){c.append(h("h3",null,"Надсилання працює лише з комп'ютера"),
-    h("p",null,"Пише закладка «Черга OLX» у Chrome на комп'ютері. Відкрийте трекер у Telegram на комп'ютері і натисніть «📨 Надіслати чергу» там."));
+    h("p",null,"Відкрийте трекер кнопкою «📋 Трекер» під полем вводу в чаті бота (/queue її покаже) і натисніть «📨 Надіслати чергу» ще раз — черга піде боту, а www.olx.ua у Chrome на комп'ютері сам покаже список."));
     const ok=h("button","btn","Зрозуміло");ok.type="button";ok.onclick=()=>m.remove();const act=h("div","act");act.append(ok);c.append(act);
     document.body.append(m);return}
-  c.append(h("h3",null,"Відкрийте чергу в Chrome"));
+  c.append(h("h3",null,"Відкрийте чергу в Chrome"),
+    h("p",null,"Без копіювання: відкривайте трекер кнопкою «📋 Трекер» під полем вводу в чаті бота (/queue її покаже) — тоді черга піде боту, а www.olx.ua у Chrome з розширенням «OLX трекер» сам покаже список."));
   const ol=h("ol");ol.style.cssText="margin:6px 0 6px 18px;padding:0;font-size:14px;line-height:1.5";
   ["Натисніть «Скопіювати посилання» нижче.",
    "У Chrome: Ctrl+L, Ctrl+V, Enter — відкриється OLX (сам він нічого не надсилає).",

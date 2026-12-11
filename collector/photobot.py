@@ -732,6 +732,7 @@ HELP = ("Надішліть альбом фото однієї речі: пер�
         "Під результатом — кнопки: розмір, стать, ціна, «В чернетку». Черновик на Vinted заповнює кнопка "
         "«Із черги» на сторінці vinted.it «Продати» (розширення Chrome).\n\n"
         "/collect — як запустити збір OLX\n"
+        "/queue — кнопка «📋 Трекер» під полем вводу (з неї «Надіслати чергу» передає чергу мені)\n"
         "/list — останні речі\n/del <id> — видалити фото речі з GitHub")
 
 
@@ -822,12 +823,83 @@ def check_downloads():
     threading.Thread(target=_save_job, args=(path,), daemon=True).start()
 
 
+# ---------- Черга «Запит у черзі» → продавцям OLX ----------
+# Трекер, відкритий кнопкою «📋 Трекер» (клавіатура бота), після «Так, надіслати» віддає список ID (web_app_data).
+# Розширення Chrome на www.olx.ua бере чергу з http://127.0.0.1:8737 (collector/olx_queue.py), пише продавцям
+# після «Почати» і повідомляє, кого надіслано; бот записує їх у replies.json → трекер переводить у «Чекаємо».
+
+KB_FLAG = pathlib.Path.home() / ".olx-kb-sent"
+TRACKER_KB = {"keyboard": [[{"text": "📋 Трекер", "web_app": {"url": TRACKER_URL}}]],
+              "resize_keyboard": True, "is_persistent": True}
+
+
+def send_keyboard():
+    say("Кнопка «📋 Трекер» — під полем вводу. Відкривайте трекер нею: тоді «📨 Надіслати чергу» передає чергу мені, "
+        "а www.olx.ua у Chrome сам покаже список (розширення «OLX трекер»), посилання копіювати не треба.",
+        reply_markup=TRACKER_KB)
+    try:
+        KB_FLAG.write_text("1")
+    except OSError:
+        pass
+
+
+def on_web_app_data(data):
+    import olx_queue
+    try:
+        d = json.loads(data)
+        n = olx_queue.set_queue(d.get("olxq") or [], ROOT)
+    except Exception as e:
+        log("черга: помилка", e)
+        say(f"Черга: не вдалося прийняти список ({e})"[:4000])
+        return
+    if not n:
+        say("Черга: не знайшов цих оголошень у items.json.")
+        return
+    say(f"Черга прийнята: {n}. Відкрийте www.olx.ua у Chrome на цьому комп'ютері — праворуч унизу з'явиться "
+        "список, натисніть «Почати». Продавцям нічого не піде, доки ви не натиснете «Почати».")
+
+
+def flush_sent(result=None):
+    """Записати надіслані в replies.json (через collect_run.save_sent) і написати підсумок."""
+    import collect_run, olx_queue, tempfile
+    with COLLECT_LOCK:
+        pend = olx_queue.take_pending()
+        if not pend:
+            return
+        path = pathlib.Path(tempfile.gettempdir()) / "olx-sent-ext.json"
+        path.write_text(json.dumps({"sent": pend}), encoding="utf-8")
+        try:
+            collect_run.save_sent(path)
+        except Exception as e:
+            log("черга: помилка", e)
+            with olx_queue.LOCK:  # повернути, щоб спробувати пізніше
+                old = olx_queue._read(olx_queue.PENDING_FILE, [])
+                olx_queue._write(olx_queue.PENDING_FILE, old + [p for p in pend if p not in old])
+            say(f"Черга OLX: не вдалося позначити «Надіслано»: {e}"[:4000])
+            return
+    r = result or {}
+    msg = f"Черга OLX: надіслано {len(pend)}"
+    if r.get("skipped"):
+        msg += f", пропущено {len(r['skipped'])} (знято з OLX)"
+    if r.get("failed"):
+        msg += f", не вийшло {len(r['failed'])} — вони лишились у черзі"
+    msg += ".\nУ трекері вони тепер у «Чекаємо» (оновиться за хвилину-дві)."
+    left = len(olx_queue.get_queue().get("items", []))
+    if left and r:
+        msg += f"\nУ черзі ще {left}."
+    say(msg, reply_markup={"inline_keyboard": [[{"text": "Відкрити трекер", "web_app": {"url": TRACKER_URL}}]]})
+    log("черга:", msg)
+
+
 def handle_text(text):
     t = text.strip()
     if t.startswith("/collect") or t == "/start collect" or t.lower() in ("збір", "сбор"):
         say(COLLECT_HOWTO)
+    elif t.startswith("/queue"):
+        send_keyboard()
     elif t.startswith("/start") or t.startswith("/help"):
         say(HELP)
+        send_keyboard()
     elif t.startswith("/list"):
         items = load_db()["items"][:15]
         say("\n".join(f"{i['id']} — {((i.get('olx') or {}).get('title') or i.get('caption') or '')[:40]}"
@@ -873,10 +945,20 @@ def main():
     repo_init()
     tg("setMyCommands", {"commands": [
         {"command": "collect", "description": "Як запустити збір OLX"},
+        {"command": "queue", "description": "Кнопка «📋 Трекер» для черги продавцям"},
         {"command": "list", "description": "Останні речі з фото"},
         {"command": "help", "description": "Як користуватися"}]})
     log("бот запущено;", "тексти Gemini: " + ", ".join(GEM_MODELS) if GEMINI_KEY else "без ключа Gemini — лише фото")
     threading.Thread(target=worker, daemon=True).start()
+    sys.path.insert(0, str(ROOT / "collector"))
+    import olx_queue
+    try:
+        olx_queue.serve(lambda r: flush_sent(r))
+        log("черга: розширення може брати її з http://127.0.0.1:%d" % olx_queue.PORT)
+    except OSError as e:
+        log("черга: порт зайнятий —", e)
+    if not KB_FLAG.exists():
+        send_keyboard()
     # Альбоми, що ще збираються: ключ — media_group_id альбому Telegram (кожен альбом — окрема річ).
     # Фото без альбому, надіслані підряд з паузою < GROUP_SEC, — одна річ.
     offset, last_expire, groups, order = None, 0, {}, []
@@ -915,6 +997,9 @@ def main():
             msg = u.get("message") or {}
             if str((msg.get("chat") or {}).get("id")) != CHAT:
                 continue  # бот лише для власника
+            if msg.get("web_app_data"):
+                on_web_app_data(msg["web_app_data"].get("data") or "")
+                continue
             fid = photo_of(msg)
             cap = msg.get("caption") or ""
             if fid:
@@ -949,6 +1034,12 @@ def main():
             check_downloads()
         except Exception as e:
             log("збір:", e)
+        try:  # вкладку OLX закрили посеред черги: надіслане записуємо через 10 хв тиші
+            age = olx_queue.pending_age()
+            if age is not None and age > 600 and not COLLECT_LOCK.locked():
+                threading.Thread(target=flush_sent, daemon=True).start()
+        except Exception as e:
+            log("черга:", e)
         for key in list(order):
             g = groups[key]
             # альбом Telegram приходить за секунди; окремі фото чекаємо GROUP_SEC
