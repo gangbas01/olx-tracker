@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "OLX трекер → чернетка Vinted",
+  "version": "1.0",
+  "description": "Кнопка «Із черги» на сторінці «Продати» Vinted: підставляє фото, назву, опис і ціну з черги фото-бота. Зберігаєте чернетку ви самі.",
+  "content_scripts": [{
+    "matches": ["https://www.vinted.it/*", "https://www.vinted.com/*", "https://www.vinted.fr/*", "https://www.vinted.de/*", "https://www.vinted.es/*", "https://www.vinted.pl/*"],
+    "js": ["content.js"],
+    "run_at": "document_idle"
+  }],
+  "permissions": ["storage"],
+  "host_permissions": ["https://raw.githubusercontent.com/*", "https://api.github.com/*"]
+}

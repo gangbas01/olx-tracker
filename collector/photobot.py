@@ -67,14 +67,16 @@ USE_BG = os.environ.get("PHOTO_BG", "1") != "0"
 BRANCH = "photo-drafts"
 REPO_URL = os.environ.get("PHOTO_REPO_URL", "https://github.com/gangbas01/olx-tracker.git")
 APP_URL = "https://gangbas01.github.io/olx-tracker/?tab=photos"
+MAX_AI_PHOTOS = 8  # скільки фото бачить Gemini
 GROUP_SEC = 12      # фото з паузою менше — одна річ
 MAX_SIDE = 1600     # довша сторона оригіналу, px
 MAX_PHOTOS = 20     # на одну річ
 
 # Тексти для Vinted: правила з VINTED_RELIST.md (крок 4) і з опису в трекері.
 TEXT_PROMPT = """Sei l'assistente di un venditore di abbigliamento di seconda mano su Vinted Italia.
-Guarda le foto (l'ultima o le ultime possono essere etichette, composizione o difetti) e i dati qui sotto,
-e prepara l'annuncio in italiano.
+Guarda le foto (numerate da 1 nell'ordine in cui arrivano) e i dati qui sotto e prepara l'annuncio in italiano.
+Alcune foto possono essere etichette (marca, taglia, composizione), primi piani o difetti:
+la TAGLIA va letta dall'etichetta, se si vede.
 
 Dati dal venditore: {caption}
 Annuncio originale OLX (in ucraino/russo): {olx}
@@ -95,6 +97,8 @@ Rispondi SOLO con JSON valido, senza testo intorno:
  "category": "tipo di capo in italiano (es. giacca, felpa, jeans) o null",
  "condition": "una di: nuovo con cartellino, nuovo senza cartellino, ottime, buone, discrete",
  "color": "colore principale in italiano",
+ "gender": "uomo, donna o unisex se si capisce, altrimenti null",
+ "label_photos": [numeri delle foto che mostrano etichette, composizione, difetti o primi piani],
  "unknown": ["cosa non si capisce e va chiesto al venditore, es. taglia, misure, composizione"]}}"""
 
 # Підпис фото, який означає «не обробляти»: бирки, склад, дефекти.
@@ -319,7 +323,8 @@ def write_text(images, caption, olx):
     if olx and olx.get("title"):
         olx_txt = f"{olx['title']}" + (f" ({olx['price']} грн)" if olx.get("price") else "")
     parts = [{"text": TEXT_PROMPT.format(caption=caption or "—", olx=olx_txt)}]
-    for im in images[:5]:
+    for k, im in enumerate(images[:MAX_AI_PHOTOS], 1):
+        parts.append({"text": f"Foto {k}:"})
         small = im.copy()
         small.thumbnail((1024, 1024))
         parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpeg(small, 85)).decode()}})
@@ -466,8 +471,7 @@ def handle_group(group):
     folder = PHOTO_DIR / did
     folder.mkdir(parents=True)
     say(f"Отримав {len(group['photos'])} фото, обробляю" + (" і пишу тексти…" if GEMINI_KEY else "…"))
-    photos, notes, previews, seen = [], [], [], []
-    bg_done = False  # фон — лише на першому обробленому фото
+    notes, got = [], []  # got: (n, im, keep)
     for n, ph in enumerate(group["photos"][:MAX_PHOTOS], 1):
         try:
             data = download(ph["file_id"])
@@ -483,10 +487,32 @@ def handle_group(group):
             notes.append(f"фото {n}: не відкривається ({e})")
             continue
         (folder / f"{n}o.jpg").write_bytes(jpeg(im))
-        seen.append(im)
+        got.append((n, im, ph["keep"]))
+    if not got:
+        shutil.rmtree(folder, ignore_errors=True)
+        say("Жодне фото не вдалося обробити.")
+        return
+    # Спершу тексти: Gemini бачить усі фото, сам знаходить бирки й читає з них розмір
+    text, terr = write_text([im for _, im, _ in got], caption, olx)
+    if terr:
+        notes.append("тексти: " + terr)
+    labels = set()
+    if text:
+        for x in text.get("label_photos") or []:
+            try:
+                if 1 <= int(x) <= len(got):
+                    labels.add(got[int(x) - 1][0])
+            except (TypeError, ValueError):
+                pass
+        text.pop("label_photos", None)
+    photos, previews = [], []
+    bg_done = False  # фон — лише на першому обробленому фото (річ цілком)
+    for n, im, keep in got:
         rec = {"orig": f"{did}/{n}o.jpg", "proc": None, "engine": "orig", "w": im.width, "h": im.height}
-        if ph["keep"]:
-            rec["keep"] = ph["keep"]  # бирка/дефект — без обробки
+        if n == got[0][0]:
+            keep = None  # перше фото — завжди річ цілком
+        if keep or n in labels:
+            rec["keep"] = keep or "бирка/деталь"  # без обробки
             previews.append(folder / f"{n}o.jpg")
         else:
             try:
@@ -499,26 +525,19 @@ def handle_group(group):
             rec.update(proc=f"{did}/{n}p.jpg", engine=engine)
             previews.append(folder / f"{n}p.jpg")
         photos.append(rec)
-    if not photos:
-        shutil.rmtree(folder, ignore_errors=True)
-        say("Жодне фото не вдалося обробити.")
-        return
-    # Gemini бачить спершу загальні фото, потім бирки (там бренд, розмір, склад)
-    order = [im for im, p in zip(seen, photos) if not p.get("keep")][:3] + \
-        [im for im, p in zip(seen, photos) if p.get("keep")][:2]
-    text, terr = write_text(order or seen, caption, olx)
-    if terr:
-        notes.append("тексти: " + terr + " (напише задача чернеток)")
+    item = {"id": did, "created": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "caption": caption, "olx": olx, "photos": photos, "text": text, "status": "new",
+            "size": size_from(caption) or norm_size((text or {}).get("size")),
+            "gender": gender_from((text or {}).get("gender")), "price": None}
     db = load_db()
-    db["items"].insert(0, {"id": did, "created": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
-                           "caption": caption, "olx": olx, "photos": photos, "text": text})
+    db["items"].insert(0, item)
     save_db(db)
     try:
         publish("photo-drafts")
     except Exception as e:
         say(f"Обробив, але не зміг зберегти на GitHub: {e}\nСпробую разом із наступною річчю.")
         return
-    # результат у чат: альбом оброблених фото (по 10)
+    # результат у чат: альбом фото (по 10), потім картка з кнопками
     for i in range(0, len(previews), 10):
         part = previews[i:i + 10]
         if len(part) == 1:
@@ -527,25 +546,191 @@ def handle_group(group):
         media = [{"type": "photo", "media": f"attach://f{k}"} for k in range(len(part))]
         tg("sendMediaGroup", {"chat_id": CHAT, "media": json.dumps(media)},
            {f"f{k}": (f"{k}.jpg", p.read_bytes()) for k, p in enumerate(part)}, timeout=120)
-    title = (olx or {}).get("title") or caption or "без підпису"
-    kept = sum(1 for p in photos if p.get("keep"))
-    msg = f"Готово: «{title}» — {len(photos)} фото" + (f", {kept} без обробки (бирки/дефекти)" if kept else "") + "."
-    if text:
-        msg += f"\n\n{text['title']}\n\n{text['description']}\n\n{text.get('hashtags', '')}"
-        unk = [u for u in (text.get("unknown") or []) if u]
-        if unk:
-            msg += "\n\nНевідомо: " + ", ".join(map(str, unk)) + " — допишіть підписом або в чернетці."
-    msg += "\n\nУ трекері на вкладці «Фото»: «В чернетку Vinted» або «Відмінити»."
+    r = say(card_text(item, notes), reply_markup=card_kb(item))
+    if r:
+        item["msg"] = r.get("message_id")
+        save_db(db)
+
+
+# ---------- Картка речі в чаті: розмір, стать, ціна → «В чернетку» ----------
+
+SIZES = ["XS", "S", "M", "L", "XL", "XXL"]
+PRICES = [15, 20, 25, 30, 40, 50, 60, 80]
+GENDERS = {"m": "Чоловіче", "w": "Жіноче", "u": "Унісекс"}
+STATUS = {"new": "", "q": "✅ У черзі на чернетку", "cancel": "❌ Відмінено", "draft": "📝 Чернетка створена"}
+AWAIT = {}  # чекаємо текст від користувача: {"id": ..., "field": "size"|"price"}
+
+
+def norm_size(v):
+    v = (str(v or "")).strip().upper().replace("TAGLIA", "").strip()
+    if not v or v in ("NULL", "NONE", "N/A"):
+        return None
+    return v[:12]
+
+
+def size_from(caption):
+    m = re.search(r"(?:^|\s)(XXS|XS|S|M|L|XL|XXL|XXXL|[2-6]XL|\d{2}(?:[.,]5)?)(?=\s|$|[,.;])", caption or "", re.I)
+    return m.group(1).upper() if m else None
+
+
+def gender_from(v):
+    v = (v or "").lower()
+    return "m" if v.startswith("uomo") else "w" if v.startswith("donna") else "u" if v.startswith("unisex") else None
+
+
+def brand_median(brand):
+    """Медіана ваших цін на Vinted по бренду (vinted.json) — підказка для ціни."""
+    if not brand:
+        return None
+    try:
+        vit = json.loads((ROOT / "vinted.json").read_text(encoding="utf-8")).get("items") or []
+    except Exception:
+        return None
+    b = brand.lower()
+    p = sorted(i["price"] for i in vit if b in (i.get("brand") or "").lower() and i.get("price"))
+    if len(p) < 2:
+        return None
+    m = len(p) // 2
+    return p[m] if len(p) % 2 else (p[m - 1] + p[m]) / 2
+
+
+def missing(item):
+    return [n for f, n in (("size", "розмір"), ("gender", "стать"), ("price", "ціну")) if not item.get(f)]
+
+
+def card_text(item, notes=()):
+    t = item.get("text") or {}
+    title = (item.get("olx") or {}).get("title") or item.get("caption") or t.get("title") or "Річ"
+    kept = sum(1 for p in item["photos"] if p.get("keep"))
+    out = [f"«{title}» — {len(item['photos'])} фото" + (f", {kept} без обробки (бирки/деталі)" if kept else "")]
+    if t:
+        out += ["", t.get("title", ""), "", t.get("description", ""), "", t.get("hashtags", "")]
+    out += ["", f"Розмір: {item.get('size') or '—'} · Стать: {GENDERS.get(item.get('gender'), '—')} · "
+                f"Ціна: {'€' + str(item['price']) if item.get('price') else '—'}"]
+    med = brand_median(t.get("brand"))
+    if med and not item.get("price"):
+        out.append(f"Ваша медіана {t.get('brand')} на Vinted: €{med:g}")
+    st = item.get("status", "new")
+    if STATUS.get(st):
+        out += ["", STATUS[st]]
+    elif missing(item):
+        out += ["", "Оберіть " + ", ".join(missing(item)) + ", потім «В чернетку»."]
     if notes:
-        msg += "\n\n" + "\n".join(notes)
-    say(msg[:4000], reply_markup={"inline_keyboard": [[
-        {"text": "Відкрити «Фото» у трекері", "web_app": {"url": APP_URL}}],
-        [{"text": "🗑 Видалити ці фото", "callback_data": f"del:{did}"}]]})
+        out += [""] + list(notes)
+    return "\n".join(out)[:4000]
 
 
-HELP = ("Надішліть альбом фото однієї речі. Підпис — ID або посилання OLX чи короткий опис.\n"
-        "Фото бирки, складу чи дефекту підпишіть «бирка» / «склад» / «дефект» — його не оброблятиму.\n"
-        "Результат з'явиться у трекері на вкладці «Фото».\n\n"
+def card_kb(item):
+    did, st = item["id"], item.get("status", "new")
+    if st in ("q", "cancel", "draft"):
+        return {"inline_keyboard": [[{"text": "↺ Змінити", "callback_data": f"s:{did}:new"}],
+                                    [{"text": "🗑 Видалити фото", "callback_data": f"del:{did}"}]]}
+    mark = lambda v, cur: ("✓ " if str(v) == str(cur) else "") + str(v)
+    sz = item.get("size")
+    rows = [[{"text": mark(v, sz), "callback_data": f"f:{did}:size:{v}"} for v in SIZES],
+            [{"text": ("✓ " + sz) if sz and sz not in SIZES else "Інший розмір", "callback_data": f"a:{did}:size"}],
+            [{"text": mark(n, GENDERS.get(item.get("gender"))), "callback_data": f"f:{did}:gender:{k}"}
+             for k, n in GENDERS.items()],
+            [{"text": mark(f"€{v}", f"€{item.get('price')}"), "callback_data": f"f:{did}:price:{v}"} for v in PRICES[:4]],
+            [{"text": mark(f"€{v}", f"€{item.get('price')}"), "callback_data": f"f:{did}:price:{v}"} for v in PRICES[4:]]
+            + [{"text": "Своя ціна", "callback_data": f"a:{did}:price"}],
+            [{"text": "✅ В чернетку", "callback_data": f"s:{did}:q"},
+             {"text": "❌ Відмінити", "callback_data": f"s:{did}:cancel"}],
+            [{"text": "🗑 Видалити фото", "callback_data": f"del:{did}"}]]
+    return {"inline_keyboard": rows}
+
+
+def apply_size(item):
+    """Додати розмір у назву й опис, якщо Gemini його не знав."""
+    t, sz = item.get("text"), item.get("size")
+    if not t or not sz:
+        return
+    if "taglia" not in t.get("title", "").lower():
+        cand = f"{t['title']} Taglia {sz}"
+        if len(cand) <= 60:
+            t["title"] = cand
+    d = t.get("description", "")
+    d = re.sub(r"[ \t]*[^.\n]*[Tt]aglia non[^.]*\.", "", d).strip()
+    if f"taglia {sz}".lower() not in d.lower():
+        d = (d + f" Taglia {sz}.").strip()
+    t["description"] = d
+
+
+def refresh_card(item, chat_msg_id=None):
+    mid = chat_msg_id or item.get("msg")
+    if mid:
+        tg("editMessageText", {"chat_id": CHAT, "message_id": mid, "text": card_text(item),
+                               "reply_markup": card_kb(item)})
+
+
+def on_card(cb):
+    """Натискання кнопок картки. Повертає текст підказки для answerCallbackQuery."""
+    parts = (cb.get("data") or "").split(":")
+    db = load_db()
+    item = next((i for i in db["items"] if i["id"] == (parts[1] if len(parts) > 1 else "")), None)
+    if not item:
+        return "Цієї речі вже немає"
+    mid = (cb.get("message") or {}).get("message_id")
+    item["msg"] = mid or item.get("msg")
+    kind = parts[0]
+    if kind == "f" and len(parts) == 4:
+        field, val = parts[2], parts[3]
+        item[field] = int(val) if field == "price" else val
+        if field == "size":
+            apply_size(item)
+        hint = "Збережено"
+    elif kind == "a" and len(parts) == 3:
+        AWAIT.clear()
+        AWAIT.update(id=item["id"], field=parts[2])
+        say("Напишіть " + ("розмір (наприклад 46, W32 або XL)" if parts[2] == "size" else "ціну в євро, лише число"))
+        return "Чекаю відповідь"
+    elif kind == "s" and len(parts) == 3:
+        if parts[2] == "q" and missing(item):
+            return "Спершу оберіть " + ", ".join(missing(item))
+        item["status"] = parts[2]
+        hint = {"q": "У черзі на чернетку", "cancel": "Відмінено", "new": "Можна змінити"}.get(parts[2], "OK")
+    else:
+        return ""
+    save_db(db)
+    refresh_card(item, mid)
+    if kind == "s":
+        try:
+            publish("photo-drafts")  # черга видна розширенню Vinted і трекеру
+        except Exception as e:
+            log("publish:", e)
+            return "Не вдалося зберегти на GitHub, спробуйте ще раз"
+    return hint
+
+
+def on_await_text(text):
+    """Відповідь на «Інший розмір» / «Своя ціна». True — текст використано."""
+    if not AWAIT:
+        return False
+    db = load_db()
+    item = next((i for i in db["items"] if i["id"] == AWAIT.get("id")), None)
+    field = AWAIT.get("field")
+    AWAIT.clear()
+    if not item:
+        return False
+    if field == "price":
+        m = re.search(r"\d+(?:[.,]\d+)?", text)
+        if not m:
+            say("Не бачу числа. Натисніть «Своя ціна» ще раз.")
+            return True
+        item["price"] = round(float(m.group(0).replace(",", ".")))
+    else:
+        item["size"] = norm_size(text)
+        apply_size(item)
+    save_db(db)
+    refresh_card(item)
+    say(f"Записав: {'€' + str(item['price']) if field == 'price' else item['size']}")
+    return True
+
+
+HELP = ("Надішліть альбом фото однієї речі: першим — річ цілком, останнім — бирка з розміром.\n"
+        "Підпис не обов'язковий (можна ID/посилання OLX або розмір). Бирки й деталі я знаходжу сам і не обробляю.\n"
+        "Під результатом — кнопки: розмір, стать, ціна, «В чернетку». Черновик на Vinted заповнює кнопка "
+        "«Із черги» на сторінці vinted.it «Продати» (розширення Chrome).\n\n"
         "/collect — як запустити збір OLX\n"
         "/list — останні речі\n/del <id> — видалити фото речі з GitHub")
 
@@ -664,9 +849,15 @@ def main():
                 if str(cb["from"]["id"]) != CHAT:
                     continue
                 d = cb.get("data") or ""
-                ok = d.startswith("del:") and delete_item(d[4:])
-                tg("answerCallbackQuery", {"callback_query_id": cb["id"],
-                                           "text": "Фото видалено" if ok else "Вже видалено"})
+                if d.startswith("del:"):
+                    hint = "Фото видалено" if delete_item(d[4:]) else "Вже видалено"
+                else:
+                    try:
+                        hint = on_card(cb)
+                    except Exception as e:
+                        log("card:", e)
+                        hint = "Помилка, спробуйте ще раз"
+                tg("answerCallbackQuery", {"callback_query_id": cb["id"], "text": hint})
                 continue
             msg = u.get("message") or {}
             if str((msg.get("chat") or {}).get("id")) != CHAT:
@@ -683,6 +874,8 @@ def main():
                 if cap and not keep:
                     group["captions"].append(cap)
                 group["ts"] = time.time()
+            elif msg.get("text") and not msg["text"].startswith("/") and on_await_text(msg["text"]):
+                pass
             elif msg.get("text"):
                 rest = handle_text(msg["text"])
                 if rest and group:
