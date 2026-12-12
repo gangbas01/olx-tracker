@@ -105,6 +105,23 @@
       addDone(current.id);
   }, true);
 
+  /* Vinted скидає ціну, коли обирають категорію (поле показує €, а в чернетку йде 0).
+     Тому після кожної зміни категорії вводимо ціну ще раз. */
+  let lastCat = null;
+  setInterval(() => {
+    if (!current || !current.price) { lastCat = null; return; }
+    const cat = document.querySelector('#category, input[name=category]');
+    const v = cat ? cat.value : "";
+    if (lastCat === null) { lastCat = v; return; }
+    if (v !== lastCat) {
+      lastCat = v;
+      setTimeout(() => {
+        const price = document.querySelector('input[name=price]');
+        if (price && document.activeElement !== price) typeVal(price, String(current.price));
+      }, 800);
+    }
+  }, 500);
+
   /* Vinted — односторінковий застосунок: стежимо за адресою */
   let last = "";
   setInterval(() => {
