@@ -176,11 +176,18 @@ def say(text, **kw):
 
 
 def download(file_id):
-    f = tg("getFile", {"file_id": file_id})
-    if not f:
-        return None
-    with urllib.request.urlopen(f"https://api.telegram.org/file/bot{TOKEN}/{f['file_path']}", timeout=60) as r:
-        return r.read()
+    """Завантажити фото з Telegram; при збої мережі — ще 3 спроби з паузою."""
+    for attempt in range(4):
+        f = tg("getFile", {"file_id": file_id})
+        if f:
+            try:
+                with urllib.request.urlopen(f"https://api.telegram.org/file/bot{TOKEN}/{f['file_path']}",
+                                            timeout=60) as r:
+                    return r.read()
+            except Exception as e:
+                log("download:", e)
+        time.sleep(5 * (attempt + 1))
+    return None
 
 
 # ---------- Обробка фото ----------
@@ -280,10 +287,11 @@ def free_bg(im):
     return Image.open(out).convert("RGB")
 
 
-def process(im):
-    """Безкоштовна обробка без ШІ. Повертає (фото, рушій)."""
+def process(im, with_bg=True):
+    """Безкоштовна обробка без ШІ. Повертає (фото, рушій).
+    Фон міняється лише коли with_bg (перше фото альбому — річ цілком): крупні плани rembg псує."""
     fixed = free_fix(im)
-    bg = free_bg(fixed)
+    bg = free_bg(fixed) if with_bg else None
     return (bg or fixed), ("bg" if bg else "light")
 
 
@@ -454,14 +462,17 @@ def expire():
     db = load_db()
     cut = (datetime.datetime.now() - datetime.timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
     old = [i["id"] for i in db["items"] if i.get("created", "")[:10] < cut]
-    if not old:
+    known = {i["id"] for i in db["items"]}
+    # папки без запису в drafts.json — залишки обробки, що впала
+    orphans = [d.name for d in PHOTO_DIR.glob("p*") if d.is_dir() and d.name not in known]
+    if not old and not orphans:
         return
-    for did in old:
+    for did in old + orphans:
         shutil.rmtree(PHOTO_DIR / did, ignore_errors=True)
     db["items"] = [i for i in db["items"] if i["id"] not in old]
     save_db(db)
     publish("photo-drafts", prune=True)
-    log("видалено старі:", old)
+    log("видалено старі:", old, "залишки:", orphans)
 
 
 # ---------- Річ: група фото ----------
@@ -476,7 +487,11 @@ def handle_group(group):
     say(f"Обробляю річ ({len(group['photos'])} фото)" + (f", ще {left} у черзі" if left else "") + "…")
     notes, got = [], []  # got: (n, im, keep)
     for n, ph in enumerate(group["photos"][:MAX_PHOTOS], 1):
-        data = download(ph["file_id"])
+        try:
+            data = download(ph["file_id"])
+        except Exception as e:
+            log("download:", e)
+            data = None
         if not data:
             notes.append(f"фото {n}: не завантажилось")
             continue
@@ -505,6 +520,7 @@ def handle_group(group):
                 pass
         text.pop("label_photos", None)
     photos, previews = [], []
+    bg_done = False  # фон — лише на першому обробленому фото (річ цілком)
     for n, im, keep in got:
         rec = {"orig": f"{did}/{n}o.jpg", "proc": None, "engine": "orig", "w": im.width, "h": im.height}
         if n == got[0][0]:
@@ -513,7 +529,12 @@ def handle_group(group):
             rec["keep"] = keep or "бирка/деталь"  # без обробки
             previews.append(folder / f"{n}o.jpg")
         else:
-            out, engine = process(im)
+            try:
+                out, engine = process(im, with_bg=not bg_done)
+            except Exception as e:
+                log("process:", e)
+                out, engine = im, "orig"
+            bg_done = True
             (folder / f"{n}p.jpg").write_bytes(jpeg(out))
             rec.update(proc=f"{did}/{n}p.jpg", engine=engine)
             previews.append(folder / f"{n}p.jpg")
@@ -935,6 +956,10 @@ def worker():
         except Exception as e:
             log("помилка:", e)
             say(f"Помилка обробки: {e}\nНадішліть цей альбом ще раз.")
+            try:
+                expire()  # прибрати недороблену папку, щоб вона не потрапила на GitHub
+            except Exception as e2:
+                log("expire:", e2)
         finally:
             WORK.task_done()
 

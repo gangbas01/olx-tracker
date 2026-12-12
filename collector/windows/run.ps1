@@ -2,9 +2,12 @@
 $repo = Split-Path (Split-Path $PSScriptRoot)
 $err = Join-Path $HOME "olx-photobot.err.log"
 $env:PYTHONUTF8 = "1"
+# rembg (заміна фону) є не для кожної версії Python: беремо ту, де він стоїть, інакше звичайний py
+$pyv = @()
+foreach ($v in "3.13", "3.12") { py "-$v" -c "import rembg" 2>$null; if ($LASTEXITCODE -eq 0) { $pyv = @("-$v"); break } }
 while ($true) {
   git -C $repo pull -q --ff-only 2>&1 | Out-Null
   # свій лог бот пише сам у %USERPROFILE%\olx-photobot.log; сюди — лише аварійні помилки
-  py (Join-Path $repo "collector\photobot.py") 2>> $err | Out-Null
+  py @pyv (Join-Path $repo "collector\photobot.py") 2>> $err | Out-Null
   Start-Sleep 30
 }
