@@ -138,7 +138,29 @@ function profitEur(priceUah,saleEur,weightG){const c=PRICE_CFG;
 /* Медіана ваших цін на Vinted по бренду (vinted.json) — орієнтир, за скільки річ реально виставляється. null, якщо даних менше 2. */
 function vintedMedian(vitems,brandId){const p=(vitems||[]).filter(v=>brandByTitle(v.brand||"")===brandId&&v.price>0).map(v=>v.price).sort((a,b)=>a-b);
   if(p.length<2)return null;const m=p.length>>1;return p.length%2?p[m]:(p[m-1]+p[m])/2}
-if(typeof module!=="undefined")module.exports={PRICE_CFG,maxBuyUah,profitEur,vintedMedian,KW,BRANDS,norm,nq,wre,fits,variantOf,badSize,brandOf,brandByTitle,sizesOf};
+/* Ринкові ціни на Vinted (€) за відкритими джерелами, без скрейпінгу Vinted. Зібрано 2026-12-07.
+   kind: "ask" — ціни в оголошеннях (медіана), "sold" — ціни продажів. Відкритих даних саме про продажі немає, тому майже скрізь "ask":
+   реальні продажі зазвичай нижчі за ціну в оголошенні (торг). Це орієнтир, а не точна ціна.
+   eur — типова (медіана), lo–hi — середня половина оголошень або діапазон; what — до якого товару відноситься; n — розмір вибірки.
+   Бренди без запису (haglofs, ortovox, prada, rab, peak, icebreaker, dale, barbour, mammut, norrona, ysl, montbell, dynafit, salewa)
+   у відкритих агрегаторах не знайдені — для них використовується ваша медіана з vinted.json (vintedMedian) або ручна ціна. */
+const MARKET_SRC={
+ snypd:{name:"snypd.store/vinted-prices",url:"https://www.snypd.store/vinted-prices",date:"2026-09-28",note:"14 днів до 28.09.2026, сторінку оновлено 07.12.2026"},
+ resaleiq:{name:"resaleiq.dev/data",url:"https://resaleiq.dev/data",date:"2026-12-07",note:"середня ціна оголошень за тиждень до 07.12.2026"},
+ vintanalytics:{name:"vintanalytics.com",url:"https://vintanalytics.com/vinted-resale-report-2026/",date:"2026-12-07",note:"типова = медіана ціни оголошень за 30 днів"}};
+const MARKET_PRICES={
+ patagonia:[{what:"флісова кофта",eur:50,lo:39,hi:70,kind:"ask",n:1977,src:"snypd"},{what:"усі товари (середня)",eur:52,kind:"ask",n:192,src:"resaleiq"}],
+ stone:[{what:"светр (jumper)",eur:75,lo:50,hi:100,kind:"ask",n:1200,src:"snypd"},{what:"усі товари (середня)",eur:77,kind:"ask",n:393,src:"resaleiq"}],
+ arcteryx:[{what:"куртка Beta",eur:299,lo:212,hi:350,kind:"ask",n:83,src:"snypd",weak:true}],
+ tnf:[{what:"куртка Nuptse",eur:90,lo:65,hi:136,kind:"ask",n:1153,src:"snypd"},{what:"усі товари (типова)",lo:20,hi:70,kind:"ask",src:"vintanalytics"}],
+ ralph:[{what:"quarter zip",eur:48,lo:40,hi:59,kind:"ask",n:106,src:"snypd"},{what:"усі товари (типова)",lo:20,hi:55,kind:"ask",src:"vintanalytics"}],
+ levis:[{what:"усі товари (типова)",lo:14,hi:30,kind:"ask",src:"vintanalytics"}],
+ margiela:[{what:"усі товари (кросівки, худі, куртки; середня)",eur:180,kind:"ask",n:314,src:"resaleiq"}],
+ balenciaga:[{what:"усі товари (сумки, кросівки; середня)",eur:358,kind:"ask",n:151,src:"resaleiq"}],
+ fredperry:[{what:"усі товари (середня)",eur:31,kind:"ask",n:11,src:"resaleiq",weak:true}]};
+/* Ринкова ціна для бренду: перший запис з eur (або null). */
+function marketPrice(brandId){const a=(MARKET_PRICES[brandId]||[]).find(x=>x.eur>0);return a?Object.assign({},a,{src:MARKET_SRC[a.src]}):null}
+if(typeof module!=="undefined")module.exports={MARKET_PRICES,MARKET_SRC,marketPrice,PRICE_CFG,maxBuyUah,profitEur,vintedMedian,KW,BRANDS,norm,nq,wre,fits,variantOf,badSize,brandOf,brandByTitle,sizesOf};
 
 /* Слова для описания и хэштеги Vinted (итальянский). Бренд, тип вещи и размер берутся из самого объявления. */
 const TITLE_TRIGGERS=["vintage","archivio","Y2K","anni 2000","old money","U2K","archive",
