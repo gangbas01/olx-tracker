@@ -20,6 +20,13 @@
     return (d.items || []).filter(i => i.status === "q" && !done.has(i.id));
   }
 
+  /* Як справжнє введення з клавіатури: Vinted інакше показує значення, але не зберігає його (так було з ціною) */
+  function typeVal(el, v) {
+    el.focus(); el.select && el.select();
+    if (!document.execCommand("insertText", false, v)) setVal(el, v);
+    el.blur();
+  }
+
   function setVal(el, v) {
     const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, "value").set.call(el, v);
@@ -44,7 +51,7 @@
     if (title && t.title) setVal(title, t.title);
     if (desc && t.description) setVal(desc, (t.description + "\n\n" + (t.hashtags || "")).trim());
     const price = document.querySelector('input[name=price]');
-    if (price && it.price) setVal(price, String(it.price));
+    if (price && it.price) typeVal(price, String(it.price));
   }
 
   function hints(it) {
