@@ -186,7 +186,8 @@ const store={
     let left=chunks.length;if(!left)return r(o);
     chunks.forEach(c=>tg.CloudStorage.getItems(c,(e,v)=>{if(v)Object.assign(o,v);if(!--left)r(o)}));
   })},
-  set(k,v){if(this.cloud)tg.CloudStorage.setItem(k,v);else try{localStorage.setItem(k,v)}catch(e){}}
+  set(k,v){if(this.cloud)tg.CloudStorage.setItem(k,v);else try{localStorage.setItem(k,v)}catch(e){}},
+  del(k){if(this.cloud)tg.CloudStorage.removeItem(k);else try{localStorage.removeItem(k)}catch(e){}}
 };
 
 let items=[],sf="all",showAll=false;const F={brand:"",gender:"",size:"",pmin:"",pmax:""};
@@ -491,10 +492,12 @@ function sendQueue(){
     const url=OLX_HOME+"#olxq="+b64u(sel);m.remove();
     const phone=(tg&&["android","ios"].includes(tg.platform))||/Android|iPhone|iPad/i.test(navigator.userAgent);
     /* Відкрито кнопкою «📋 Трекер» у чаті бота → черга йде боту (sendData закриває трекер), далі www.olx.ua у Chrome
-       з розширенням «OLX трекер» сам покаже список. Інакше (меню/посилання) sendData не працює — показуємо посилання. */
-    if(tg&&tg.sendData&&tg.initData&&!(tg.initDataUnsafe||{}).query_id){
+       з розширенням «OLX трекер» сам покаже список. Відкрито меню бота чи кнопкою під повідомленням — Telegram не дає
+       sendData, тому кладемо чергу в CloudStorage: наступне відкриття кнопкою «📋 Трекер» передасть її боту саме. */
+    if(canSendData()){
       try{tg.sendData(JSON.stringify({olxq:sel.map(x=>x.id)}))}catch(e){}
       setTimeout(()=>queueHowto(phone,url),1500)}
+    else if(store.cloud){store.set(QP_KEY,JSON.stringify({ids:sel.map(x=>x.id),at:Date.now()}));queueHandoff(sel.length,url)}
     else queueHowto(phone,url)};
   act.append(yes,no);c.append(act,h("p",null,"Пише закладка «Черга OLX» на www.olx.ua на комп'ютері (як «Збір OLX»). Після відправки бот сам позначить «Надіслано»."));
   document.body.append(m)}
@@ -529,6 +532,28 @@ function queueHowto(phone,url){
   c.append(ol,act,f,h("p",null,"Немає закладки «Черга OLX»? Відкрийте в Chrome цю сторінку і перетягніть синю кнопку «Черга OLX» на панель закладок (Ctrl+Shift+B показує панель):"),zf,zact);
   document.body.append(m)}
 $("qsend").onclick=sendQueue;
+/* Черга, збережена з меню бота: передати боту, щойно трекер відкрито кнопкою «📋 Трекер» (там sendData працює). */
+const QP_KEY="q_pending",QP_MS=24*3600*1000;
+const canSendData=()=>!!(tg&&tg.sendData&&tg.initData&&!(tg.initDataUnsafe||{}).query_id);
+function queueHandoff(n,url){
+  const m=h("div","qmodal"),c=h("div");m.append(c);m.onclick=e=>{if(e.target===m)m.remove()};
+  c.append(h("h3",null,"Ще один крок: кнопка «📋 Трекер»"),
+    h("p",null,"Трекер відкрито з меню бота — звідси Telegram не дає передати чергу боту. Черга ("+n+") збережена: закрийте трекер і натисніть «📋 Трекер» під полем вводу в чаті бота (немає кнопки — надішліть /queue). Черга піде боту сама, а www.olx.ua у Chrome на комп'ютері покаже список."));
+  const act=h("div","act"),cl=h("button","btn","Закрити трекер"),lk=h("button","btn g","Інший спосіб (посилання)");cl.type=lk.type="button";
+  cl.onclick=()=>{m.remove();if(tg&&tg.close)tg.close()};
+  lk.onclick=()=>{store.del(QP_KEY);m.remove();queueHowto(false,url)};
+  act.append(cl,lk);c.append(act);document.body.append(m)}
+function queuePendingCheck(raw){
+  if(!raw||!canSendData())return;let d={};try{d=JSON.parse(raw)}catch(e){}
+  const ids=(d.ids||[]).filter(id=>items.some(i=>String(i.id)===id&&i.status==="q1"));
+  if(!ids.length||Date.now()-(+d.at||0)>QP_MS){store.del(QP_KEY);return}
+  const m=h("div","qmodal"),c=h("div");m.append(c);
+  c.append(h("h3",null,"Передати чергу боту: "+ids.length+"?"),
+    h("p",null,"Це черга, яку ви підтвердили з меню бота. Продавцям нічого не піде, доки ви не натиснете «Почати» на www.olx.ua у Chrome."));
+  const act=h("div","act"),yes=h("button","btn","Так, передати"),no=h("button","btn g","Скасувати");yes.type=no.type="button";
+  yes.onclick=()=>{store.del(QP_KEY);m.remove();try{tg.sendData(JSON.stringify({olxq:ids}))}catch(e){toast("Не вдалося передати")}};
+  no.onclick=()=>{store.del(QP_KEY);m.remove()};
+  act.append(yes,no);c.append(act);document.body.append(m)}
 
 function render(){
   /* Нові оголошення, зняті з OLX або старші за 30 днів, ховаємо самі. З чим ви вже працюєте — лишається. */
@@ -585,7 +610,7 @@ function gate(){return new Promise(res=>{
 });}
 gate().then(()=>fetch("items.json?"+Date.now())).then(r=>r.json()).then(async d=>{
   {const last=d.reduce((m,i)=>i.added>m?i.added:m,"");if(last)$("collectinfo").textContent="нові додано: "+last.split("-").reverse().join(".")}
-  items=d;const st=await store.getAll(d.flatMap(i=>["s_"+i.id,"t_"+i.id,"l_"+i.id]).concat(["plan_sold"]));
+  items=d;const st=await store.getAll(d.flatMap(i=>["s_"+i.id,"t_"+i.id,"l_"+i.id]).concat(["plan_sold",QP_KEY]));
   planSold=+st.plan_sold||0;
   try{VITEMS=(await (await fetch("vinted.json?"+Date.now())).json()).items||[]}catch(e){}
   /* Відповіді продавців (replies.json пише щоденна перевірка чату OLX): «Так» → «Підтвердити фото», «Ні» → «Немає»,
@@ -601,6 +626,7 @@ gate().then(()=>fetch("items.json?"+Date.now())).then(r=>r.json()).then(async d=
           i.status=to;store.set("s_"+i.id,to)}
         if(r.st!=="sent")store.set("r_"+i.id,"1")}}});
   render();setInterval(render,60000);
+  queuePendingCheck(st[QP_KEY]);
 }).catch(()=>{$("grid").replaceChildren(h("div","empty","Не вдалося завантажити список оголошень."))});
 </script>
 <script src="vinted.js"></script>
