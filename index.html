@@ -559,7 +559,7 @@ function render(){
   const g=$("grid");g.replaceChildren();
   if(!list.length)g.append(h("div","empty","Нічого не знайдено."));else list.forEach(it=>g.append(card(it)));
   const q1=items.filter(i=>i.status==="q1");
-  $("queue").hidden=!q1.length;
+  $("queue").hidden=!q1.length||document.querySelector(".wrap").hidden;
   $("qtext").textContent="У черзі: "+q1.length;
   /* Панель черги закріплена внизу: відсуваємо список і підказки над нею, щоб вона не перекривала кнопки карток */
   document.documentElement.style.setProperty("--qh",q1.length?$("queue").offsetHeight+"px":"0px");
