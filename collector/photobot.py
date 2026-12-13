@@ -176,11 +176,18 @@ def say(text, **kw):
 
 
 def download(file_id):
-    f = tg("getFile", {"file_id": file_id})
-    if not f:
-        return None
-    with urllib.request.urlopen(f"https://api.telegram.org/file/bot{TOKEN}/{f['file_path']}", timeout=60) as r:
-        return r.read()
+    """Завантажити фото з Telegram; при збої мережі — ще 3 спроби з паузою."""
+    for attempt in range(4):
+        f = tg("getFile", {"file_id": file_id})
+        if f:
+            try:
+                with urllib.request.urlopen(f"https://api.telegram.org/file/bot{TOKEN}/{f['file_path']}",
+                                            timeout=60) as r:
+                    return r.read()
+            except Exception as e:
+                log("download:", e)
+        time.sleep(5 * (attempt + 1))
+    return None
 
 
 # ---------- Обробка фото ----------
@@ -249,11 +256,20 @@ def free_fix(im):
     return im.filter(ImageFilter.UnsharpMask(radius=1.6, percent=55, threshold=3))
 
 
+# Свій фон користувача (/fon). Лежить поза папкою фото, тож на GitHub не потрапляє.
+CUSTOM_BG = pathlib.Path.home() / "olx-bg.jpg"
+
+
+def bg_path():
+    return CUSTOM_BG if CUSTOM_BG.exists() else ROOT / "backgrounds" / "beton.png"
+
+
 _bg = None
-def free_bg(im):
-    """Заміна фону через vinted_bg.py, якщо встановлено rembg. Інакше None."""
+def free_bg(im, force=False):
+    """Заміна фону через vinted_bg.py, якщо встановлено rembg. Інакше None.
+    Річ вирізається маскою, її пікселі не перемальовуються; генеративних моделей тут немає."""
     global _bg
-    if not USE_BG:
+    if not USE_BG and not force:
         return None
     if _bg is None:
         try:
@@ -270,7 +286,7 @@ def free_bg(im):
     src, out = tmp / "in.jpg", tmp / "out.jpg"
     src.write_bytes(jpeg(im, 92))
     try:
-        covered = _bg.place(str(src), str(ROOT / "backgrounds" / "beton.png"), str(out))
+        covered = _bg.place(str(src), str(bg_path()), str(out))
     except Exception as e:
         log("vinted_bg:", e)
         return None
@@ -280,10 +296,11 @@ def free_bg(im):
     return Image.open(out).convert("RGB")
 
 
-def process(im):
-    """Безкоштовна обробка без ШІ. Повертає (фото, рушій)."""
+def process(im, with_bg=True):
+    """Безкоштовна обробка без ШІ. Повертає (фото, рушій).
+    Фон міняється лише коли with_bg (перше фото альбому — річ цілком): крупні плани rembg псує."""
     fixed = free_fix(im)
-    bg = free_bg(fixed)
+    bg = free_bg(fixed) if with_bg else None
     return (bg or fixed), ("bg" if bg else "light")
 
 
@@ -454,14 +471,17 @@ def expire():
     db = load_db()
     cut = (datetime.datetime.now() - datetime.timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
     old = [i["id"] for i in db["items"] if i.get("created", "")[:10] < cut]
-    if not old:
+    known = {i["id"] for i in db["items"]}
+    # папки без запису в drafts.json — залишки обробки, що впала
+    orphans = [d.name for d in PHOTO_DIR.glob("p*") if d.is_dir() and d.name not in known]
+    if not old and not orphans:
         return
-    for did in old:
+    for did in old + orphans:
         shutil.rmtree(PHOTO_DIR / did, ignore_errors=True)
     db["items"] = [i for i in db["items"] if i["id"] not in old]
     save_db(db)
     publish("photo-drafts", prune=True)
-    log("видалено старі:", old)
+    log("видалено старі:", old, "залишки:", orphans)
 
 
 # ---------- Річ: група фото ----------
@@ -476,7 +496,11 @@ def handle_group(group):
     say(f"Обробляю річ ({len(group['photos'])} фото)" + (f", ще {left} у черзі" if left else "") + "…")
     notes, got = [], []  # got: (n, im, keep)
     for n, ph in enumerate(group["photos"][:MAX_PHOTOS], 1):
-        data = download(ph["file_id"])
+        try:
+            data = download(ph["file_id"])
+        except Exception as e:
+            log("download:", e)
+            data = None
         if not data:
             notes.append(f"фото {n}: не завантажилось")
             continue
@@ -505,6 +529,7 @@ def handle_group(group):
                 pass
         text.pop("label_photos", None)
     photos, previews = [], []
+    bg_done = False  # фон — лише на першому обробленому фото (річ цілком)
     for n, im, keep in got:
         rec = {"orig": f"{did}/{n}o.jpg", "proc": None, "engine": "orig", "w": im.width, "h": im.height}
         if n == got[0][0]:
@@ -513,7 +538,12 @@ def handle_group(group):
             rec["keep"] = keep or "бирка/деталь"  # без обробки
             previews.append(folder / f"{n}o.jpg")
         else:
-            out, engine = process(im)
+            try:
+                out, engine = process(im, with_bg=not bg_done)
+            except Exception as e:
+                log("process:", e)
+                out, engine = im, "orig"
+            bg_done = True
             (folder / f"{n}p.jpg").write_bytes(jpeg(out))
             rec.update(proc=f"{did}/{n}p.jpg", engine=engine)
             previews.append(folder / f"{n}p.jpg")
@@ -634,7 +664,8 @@ def card_kb(item):
             + [{"text": "Своя ціна", "callback_data": f"a:{did}:price"}],
             [{"text": "✅ В чернетку", "callback_data": f"s:{did}:q"},
              {"text": "❌ Відмінити", "callback_data": f"s:{did}:cancel"}],
-            [{"text": "🗑 Видалити фото", "callback_data": f"del:{did}"}]]
+            [{"text": "🖼 Замінити фон", "callback_data": f"bg:{did}"},
+             {"text": "🗑 Видалити фото", "callback_data": f"del:{did}"}]]
     return {"inline_keyboard": rows}
 
 
@@ -733,7 +764,8 @@ HELP = ("Надішліть альбом фото однієї речі: пер�
         "«Із черги» на сторінці vinted.it «Продати» (розширення Chrome).\n\n"
         "/collect — як запустити збір OLX\n"
         "/queue — кнопка «📋 Трекер» під полем вводу (з неї «Надіслати чергу» передає чергу мені)\n"
-        "/list — останні речі\n/del <id> — видалити фото речі з GitHub")
+        "/list — останні речі\n/del <id> — видалити фото речі з GitHub\n"
+        "/fon — свій фон: надішліть фото фону з підписом /fon. Кнопка «🖼 Замінити фон» під карткою міняє фон на першому фото")
 
 
 # ---------- Збір OLX ----------
@@ -891,9 +923,20 @@ def flush_sent(result=None):
     log("черга:", msg)
 
 
+BG_CMD = re.compile(r"\s*/(fon|фон|bg)\b", re.I)
+
+
 def handle_text(text):
     t = text.strip()
-    if t.startswith("/collect") or t == "/start collect" or t.lower() in ("збір", "сбор"):
+    if BG_CMD.match(t):
+        if re.search(r"станд|бетон|default|reset|скин", t, re.I):
+            CUSTOM_BG.unlink(missing_ok=True)
+            say("Повернув стандартний фон (бетон).")
+        else:
+            say("Щоб поставити свій фон: надішліть ОДНЕ фото фону (без речі) з підписом /fon\n"
+                "Зараз фон: " + ("ваш" if CUSTOM_BG.exists() else "стандартний бетон") + ".\n"
+                "Повернути бетон: /fon стандарт")
+    elif t.startswith("/collect") or t == "/start collect" or t.lower() in ("збір", "сбор"):
         say(COLLECT_HOWTO)
     elif t.startswith("/queue"):
         send_keyboard()
@@ -924,6 +967,56 @@ def photo_of(msg):
     return None
 
 
+def set_bg(fid):
+    """/fon з фото: зберегти свій фон."""
+    data = download(fid)
+    if not data:
+        say("Не вдалося завантажити фото фону, надішліть ще раз.")
+        return
+    im = load(data)
+    im.thumbnail((2400, 2400))
+    im.save(CUSTOM_BG, "JPEG", quality=92)
+    say("Фон збережено ✅ Тепер він ставиться на перше фото кожної нової речі.\n"
+        "Для вже надісланої речі натисніть «🖼 Замінити фон» під її карткою.\n"
+        "Повернути стандартний бетон: /fon стандарт")
+
+
+def rebg(did):
+    """Кнопка «🖼 Замінити фон»: перше фото речі — на поточний фон."""
+    with DB_LOCK:
+        item = next((i for i in load_db()["items"] if i["id"] == did), None)
+    if not item:
+        say("Цієї речі вже немає.")
+        return
+    k, rec = next(((k, r) for k, r in enumerate(item["photos"]) if not r.get("keep")), (None, None))
+    if rec is None:
+        say("У цієї речі немає фото, де видно річ цілком.")
+        return
+    src = PHOTO_DIR / rec["orig"]
+    if not src.exists():
+        say("Оригінал фото вже видалено з комп'ютера, фон не замінити.")
+        return
+    out = free_bg(free_fix(Image.open(src).convert("RGB")), force=True)
+    if out is None:
+        say("Не вийшло акуратно вирізати річ (або не встановлено rembg). Фото залишив як було.")
+        return
+    name = f"{did}/{pathlib.Path(rec['orig']).stem[:-1]}f{int(time.time()) % 100000}.jpg"
+    (PHOTO_DIR / name).write_bytes(jpeg(out))
+    with DB_LOCK:
+        db = load_db()
+        it = next((i for i in db["items"] if i["id"] == did), None)
+        if not it:
+            return
+        old = it["photos"][k].get("proc")
+        it["photos"][k].update(proc=name, engine="bg")
+        save_db(db)
+        if old and old != name and "f" in pathlib.Path(old).stem:
+            (PHOTO_DIR / old).unlink(missing_ok=True)  # попередня заміна фону
+        publish("photo-drafts")
+    tg("sendPhoto", {"chat_id": CHAT, "caption": "Новий фон на першому фото ✅"},
+       {"photo": ("bg.jpg", (PHOTO_DIR / name).read_bytes())}, timeout=120)
+
+
 WORK = queue.Queue()  # готові альбоми: обробляються по одному у фоні, бот тим часом приймає нові
 
 
@@ -931,10 +1024,20 @@ def worker():
     while True:
         g = WORK.get()
         try:
-            handle_group(g)
+            if "rebg" in g:
+                rebg(g["rebg"])
+            else:
+                handle_group(g)
         except Exception as e:
             log("помилка:", e)
-            say(f"Помилка обробки: {e}\nНадішліть цей альбом ще раз.")
+            if "rebg" in g:
+                say(f"Не вдалося замінити фон: {e}")
+            else:
+                say(f"Помилка обробки: {e}\nНадішліть цей альбом ще раз.")
+                try:
+                    expire()  # прибрати недороблену папку, щоб вона не потрапила на GitHub
+                except Exception as e2:
+                    log("expire:", e2)
         finally:
             WORK.task_done()
 
@@ -947,6 +1050,7 @@ def main():
         {"command": "collect", "description": "Як запустити збір OLX"},
         {"command": "queue", "description": "Кнопка «📋 Трекер» для черги продавцям"},
         {"command": "list", "description": "Останні речі з фото"},
+        {"command": "fon", "description": "Свій фон для фото речей"},
         {"command": "help", "description": "Як користуватися"}]})
     log("бот запущено;", "тексти Gemini: " + ", ".join(GEM_MODELS) if GEMINI_KEY else "без ключа Gemini — лише фото")
     threading.Thread(target=worker, daemon=True).start()
@@ -986,6 +1090,9 @@ def main():
                 d = cb.get("data") or ""
                 if d.startswith("del:"):
                     hint = "Фото видалено" if delete_item(d[4:]) else "Вже видалено"
+                elif d.startswith("bg:"):
+                    WORK.put({"rebg": d[3:]})
+                    hint = "Міняю фон, це до хвилини…"
                 else:
                     try:
                         hint = on_card(cb)
@@ -1002,6 +1109,13 @@ def main():
                 continue
             fid = photo_of(msg)
             cap = msg.get("caption") or ""
+            if fid and BG_CMD.match(cap):
+                try:
+                    set_bg(fid)
+                except Exception as e:
+                    log("set_bg:", e)
+                    say(f"Не вдалося зберегти фон: {e}")
+                continue
             if fid:
                 keep = None
                 m = KEEP_RE.search(cap)
