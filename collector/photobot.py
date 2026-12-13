@@ -36,7 +36,7 @@
   PHOTO_BG            0 — не міняти фон у безкоштовному режимі навіть якщо є rembg
 """
 import base64, datetime, io, json, os, pathlib, random, re, shutil, string, subprocess, sys, time
-import threading, urllib.error, urllib.parse, urllib.request
+import queue, threading, urllib.error, urllib.parse, urllib.request
 import uuid
 
 from PIL import Image, ImageFilter, ImageOps, ImageStat
@@ -107,6 +107,17 @@ OLX_RE = re.compile(r"\b(ID[0-9A-Za-z]{4,})\b")
 
 
 LOG_FILE = pathlib.Path.home() / "olx-photobot.log"
+
+# drafts.json і гілку photo-drafts змінюють і обробник черги (окремий потік), і кнопки в чаті
+DB_LOCK = threading.RLock()
+
+
+def locked(fn):
+    def wrap(*a, **kw):
+        with DB_LOCK:
+            return fn(*a, **kw)
+    wrap.__name__ = fn.__name__
+    return wrap
 
 
 def log(*a):
@@ -245,11 +256,20 @@ def free_fix(im):
     return im.filter(ImageFilter.UnsharpMask(radius=1.6, percent=55, threshold=3))
 
 
+# Свій фон користувача (/fon). Лежить поза папкою фото, тож на GitHub не потрапляє.
+CUSTOM_BG = pathlib.Path.home() / "olx-bg.jpg"
+
+
+def bg_path():
+    return CUSTOM_BG if CUSTOM_BG.exists() else ROOT / "backgrounds" / "beton.png"
+
+
 _bg = None
-def free_bg(im):
-    """Заміна фону через vinted_bg.py, якщо встановлено rembg. Інакше None."""
+def free_bg(im, force=False):
+    """Заміна фону через vinted_bg.py, якщо встановлено rembg. Інакше None.
+    Річ вирізається маскою, її пікселі не перемальовуються; генеративних моделей тут немає."""
     global _bg
-    if not USE_BG:
+    if not USE_BG and not force:
         return None
     if _bg is None:
         try:
@@ -266,7 +286,7 @@ def free_bg(im):
     src, out = tmp / "in.jpg", tmp / "out.jpg"
     src.write_bytes(jpeg(im, 92))
     try:
-        covered = _bg.place(str(src), str(ROOT / "backgrounds" / "beton.png"), str(out))
+        covered = _bg.place(str(src), str(bg_path()), str(out))
     except Exception as e:
         log("vinted_bg:", e)
         return None
@@ -433,6 +453,7 @@ def new_id():
     return datetime.datetime.now().strftime("p%y%m%d-%H%M%S-") + "".join(random.choices(string.ascii_lowercase, k=3))
 
 
+@locked
 def delete_item(did):
     db = load_db()
     before = len(db["items"])
@@ -445,6 +466,7 @@ def delete_item(did):
     return True
 
 
+@locked
 def expire():
     db = load_db()
     cut = (datetime.datetime.now() - datetime.timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
@@ -470,7 +492,8 @@ def handle_group(group):
     did = new_id()
     folder = PHOTO_DIR / did
     folder.mkdir(parents=True)
-    say(f"Отримав {len(group['photos'])} фото, обробляю" + (" і пишу тексти…" if GEMINI_KEY else "…"))
+    left = WORK.qsize()
+    say(f"Обробляю річ ({len(group['photos'])} фото)" + (f", ще {left} у черзі" if left else "") + "…")
     notes, got = [], []  # got: (n, im, keep)
     for n, ph in enumerate(group["photos"][:MAX_PHOTOS], 1):
         try:
@@ -529,14 +552,15 @@ def handle_group(group):
             "caption": caption, "olx": olx, "photos": photos, "text": text, "status": "new",
             "size": size_from(caption) or norm_size((text or {}).get("size")),
             "gender": gender_from((text or {}).get("gender")), "price": None}
-    db = load_db()
-    db["items"].insert(0, item)
-    save_db(db)
-    try:
-        publish("photo-drafts")
-    except Exception as e:
-        say(f"Обробив, але не зміг зберегти на GitHub: {e}\nСпробую разом із наступною річчю.")
-        return
+    with DB_LOCK:
+        db = load_db()
+        db["items"].insert(0, item)
+        save_db(db)
+        try:
+            publish("photo-drafts")
+        except Exception as e:
+            say(f"Обробив, але не зміг зберегти на GitHub: {e}\nСпробую разом із наступною річчю.")
+            return
     # результат у чат: альбом фото (по 10), потім картка з кнопками
     for i in range(0, len(previews), 10):
         part = previews[i:i + 10]
@@ -548,8 +572,12 @@ def handle_group(group):
            {f"f{k}": (f"{k}.jpg", p.read_bytes()) for k, p in enumerate(part)}, timeout=120)
     r = say(card_text(item, notes), reply_markup=card_kb(item))
     if r:
-        item["msg"] = r.get("message_id")
-        save_db(db)
+        with DB_LOCK:
+            db = load_db()
+            for i in db["items"]:
+                if i["id"] == did:
+                    i["msg"] = r.get("message_id")
+            save_db(db)
 
 
 # ---------- Картка речі в чаті: розмір, стать, ціна → «В чернетку» ----------
@@ -636,7 +664,8 @@ def card_kb(item):
             + [{"text": "Своя ціна", "callback_data": f"a:{did}:price"}],
             [{"text": "✅ В чернетку", "callback_data": f"s:{did}:q"},
              {"text": "❌ Відмінити", "callback_data": f"s:{did}:cancel"}],
-            [{"text": "🗑 Видалити фото", "callback_data": f"del:{did}"}]]
+            [{"text": "🖼 Замінити фон", "callback_data": f"bg:{did}"},
+             {"text": "🗑 Видалити фото", "callback_data": f"del:{did}"}]]
     return {"inline_keyboard": rows}
 
 
@@ -663,6 +692,7 @@ def refresh_card(item, chat_msg_id=None):
                                "reply_markup": card_kb(item)})
 
 
+@locked
 def on_card(cb):
     """Натискання кнопок картки. Повертає текст підказки для answerCallbackQuery."""
     parts = (cb.get("data") or "").split(":")
@@ -702,6 +732,7 @@ def on_card(cb):
     return hint
 
 
+@locked
 def on_await_text(text):
     """Відповідь на «Інший розмір» / «Своя ціна». True — текст використано."""
     if not AWAIT:
@@ -732,7 +763,9 @@ HELP = ("Надішліть альбом фото однієї речі: пер�
         "Під результатом — кнопки: розмір, стать, ціна, «В чернетку». Черновик на Vinted заповнює кнопка "
         "«Із черги» на сторінці vinted.it «Продати» (розширення Chrome).\n\n"
         "/collect — як запустити збір OLX\n"
-        "/list — останні речі\n/del <id> — видалити фото речі з GitHub")
+        "/queue — кнопка «📋 Трекер» під полем вводу (з неї «Надіслати чергу» передає чергу мені)\n"
+        "/list — останні речі\n/del <id> — видалити фото речі з GitHub\n"
+        "/fon — свій фон: надішліть фото фону з підписом /fon. Кнопка «🖼 Замінити фон» під карткою міняє фон на першому фото")
 
 
 # ---------- Збір OLX ----------
@@ -768,10 +801,45 @@ def _save_job(path):
         COLLECT_LOCK.release()
 
 
+def _sent_job(path):
+    import collect_run
+    try:
+        r = collect_run.save_sent(path)
+        path.unlink(missing_ok=True)
+        msg = f"Черга OLX: надіслано {r['sent']}"
+        if r["skipped"]:
+            msg += f", пропущено {r['skipped']} (знято з OLX)"
+        if r["failed"]:
+            msg += f", не вийшло {r['failed']} — вони лишились у черзі"
+        msg += ".\nУ трекері вони тепер у «Чекаємо» (оновиться за хвилину-дві)."
+        say(msg, reply_markup={"inline_keyboard": [[{"text": "Відкрити трекер", "web_app": {"url": TRACKER_URL}}]]})
+        log("черга:", msg)
+    except Exception as e:
+        log("черга: помилка", e)
+        try:
+            path.rename(path.with_name(time.strftime("olx-sent-pomylka-%m%d-%H%M%S.json")))
+        except Exception:
+            pass
+        say(f"Черга OLX: не вдалося позначити «Надіслано»: {e}"[:4000])
+    finally:
+        COLLECT_LOCK.release()
+
+
 def check_downloads():
-    """Новий файл збору в «Завантаженнях» → зберегти у фоні (бот тим часом приймає фото)."""
+    """Новий файл збору (або відправки черги) в «Завантаженнях» → зберегти у фоні (бот тим часом приймає фото)."""
     sys.path.insert(0, str(ROOT / "collector"))
     import collect_run
+    sent = collect_run.pending(collect_run.SENT_PATTERN)
+    if sent:
+        path = sent[0]
+        try:
+            if time.time() - path.stat().st_mtime < 3:
+                return
+        except OSError:
+            return
+        if COLLECT_LOCK.acquire(blocking=False):
+            threading.Thread(target=_sent_job, args=(path,), daemon=True).start()
+        return
     files = collect_run.pending()
     if not files:
         return
@@ -787,12 +855,94 @@ def check_downloads():
     threading.Thread(target=_save_job, args=(path,), daemon=True).start()
 
 
+# ---------- Черга «Запит у черзі» → продавцям OLX ----------
+# Трекер, відкритий кнопкою «📋 Трекер» (клавіатура бота), після «Так, надіслати» віддає список ID (web_app_data).
+# Розширення Chrome на www.olx.ua бере чергу з http://127.0.0.1:8737 (collector/olx_queue.py), пише продавцям
+# після «Почати» і повідомляє, кого надіслано; бот записує їх у replies.json → трекер переводить у «Чекаємо».
+
+KB_FLAG = pathlib.Path.home() / ".olx-kb-sent"
+TRACKER_KB = {"keyboard": [[{"text": "📋 Трекер", "web_app": {"url": TRACKER_URL}}]],
+              "resize_keyboard": True, "is_persistent": True}
+
+
+def send_keyboard():
+    say("Кнопка «📋 Трекер» — під полем вводу. Відкривайте трекер нею: тоді «📨 Надіслати чергу» передає чергу мені, "
+        "а www.olx.ua у Chrome сам покаже список (розширення «OLX трекер»), посилання копіювати не треба.",
+        reply_markup=TRACKER_KB)
+    try:
+        KB_FLAG.write_text("1")
+    except OSError:
+        pass
+
+
+def on_web_app_data(data):
+    import olx_queue
+    try:
+        d = json.loads(data)
+        n = olx_queue.set_queue(d.get("olxq") or [], ROOT)
+    except Exception as e:
+        log("черга: помилка", e)
+        say(f"Черга: не вдалося прийняти список ({e})"[:4000])
+        return
+    if not n:
+        say("Черга: не знайшов цих оголошень у items.json.")
+        return
+    say(f"Черга прийнята: {n}. Відкрийте www.olx.ua у Chrome на цьому комп'ютері — праворуч унизу з'явиться "
+        "список, натисніть «Почати». Продавцям нічого не піде, доки ви не натиснете «Почати».")
+
+
+def flush_sent(result=None):
+    """Записати надіслані в replies.json (через collect_run.save_sent) і написати підсумок."""
+    import collect_run, olx_queue, tempfile
+    with COLLECT_LOCK:
+        pend = olx_queue.take_pending()
+        if not pend:
+            return
+        path = pathlib.Path(tempfile.gettempdir()) / "olx-sent-ext.json"
+        path.write_text(json.dumps({"sent": pend}), encoding="utf-8")
+        try:
+            collect_run.save_sent(path)
+        except Exception as e:
+            log("черга: помилка", e)
+            with olx_queue.LOCK:  # повернути, щоб спробувати пізніше
+                old = olx_queue._read(olx_queue.PENDING_FILE, [])
+                olx_queue._write(olx_queue.PENDING_FILE, old + [p for p in pend if p not in old])
+            say(f"Черга OLX: не вдалося позначити «Надіслано»: {e}"[:4000])
+            return
+    r = result or {}
+    msg = f"Черга OLX: надіслано {len(pend)}"
+    if r.get("skipped"):
+        msg += f", пропущено {len(r['skipped'])} (знято з OLX)"
+    if r.get("failed"):
+        msg += f", не вийшло {len(r['failed'])} — вони лишились у черзі"
+    msg += ".\nУ трекері вони тепер у «Чекаємо» (оновиться за хвилину-дві)."
+    left = len(olx_queue.get_queue().get("items", []))
+    if left and r:
+        msg += f"\nУ черзі ще {left}."
+    say(msg, reply_markup={"inline_keyboard": [[{"text": "Відкрити трекер", "web_app": {"url": TRACKER_URL}}]]})
+    log("черга:", msg)
+
+
+BG_CMD = re.compile(r"\s*/(fon|фон|bg)\b", re.I)
+
+
 def handle_text(text):
     t = text.strip()
-    if t.startswith("/collect") or t == "/start collect" or t.lower() in ("збір", "сбор"):
+    if BG_CMD.match(t):
+        if re.search(r"станд|бетон|default|reset|скин", t, re.I):
+            CUSTOM_BG.unlink(missing_ok=True)
+            say("Повернув стандартний фон (бетон).")
+        else:
+            say("Щоб поставити свій фон: надішліть ОДНЕ фото фону (без речі) з підписом /fon\n"
+                "Зараз фон: " + ("ваш" if CUSTOM_BG.exists() else "стандартний бетон") + ".\n"
+                "Повернути бетон: /fon стандарт")
+    elif t.startswith("/collect") or t == "/start collect" or t.lower() in ("збір", "сбор"):
         say(COLLECT_HOWTO)
+    elif t.startswith("/queue"):
+        send_keyboard()
     elif t.startswith("/start") or t.startswith("/help"):
         say(HELP)
+        send_keyboard()
     elif t.startswith("/list"):
         items = load_db()["items"][:15]
         say("\n".join(f"{i['id']} — {((i.get('olx') or {}).get('title') or i.get('caption') or '')[:40]}"
@@ -817,16 +967,105 @@ def photo_of(msg):
     return None
 
 
+def set_bg(fid):
+    """/fon з фото: зберегти свій фон."""
+    data = download(fid)
+    if not data:
+        say("Не вдалося завантажити фото фону, надішліть ще раз.")
+        return
+    im = load(data)
+    im.thumbnail((2400, 2400))
+    im.save(CUSTOM_BG, "JPEG", quality=92)
+    say("Фон збережено ✅ Тепер він ставиться на перше фото кожної нової речі.\n"
+        "Для вже надісланої речі натисніть «🖼 Замінити фон» під її карткою.\n"
+        "Повернути стандартний бетон: /fon стандарт")
+
+
+def rebg(did):
+    """Кнопка «🖼 Замінити фон»: перше фото речі — на поточний фон."""
+    with DB_LOCK:
+        item = next((i for i in load_db()["items"] if i["id"] == did), None)
+    if not item:
+        say("Цієї речі вже немає.")
+        return
+    k, rec = next(((k, r) for k, r in enumerate(item["photos"]) if not r.get("keep")), (None, None))
+    if rec is None:
+        say("У цієї речі немає фото, де видно річ цілком.")
+        return
+    src = PHOTO_DIR / rec["orig"]
+    if not src.exists():
+        say("Оригінал фото вже видалено з комп'ютера, фон не замінити.")
+        return
+    out = free_bg(free_fix(Image.open(src).convert("RGB")), force=True)
+    if out is None:
+        say("Не вийшло акуратно вирізати річ (або не встановлено rembg). Фото залишив як було.")
+        return
+    name = f"{did}/{pathlib.Path(rec['orig']).stem[:-1]}f{int(time.time()) % 100000}.jpg"
+    (PHOTO_DIR / name).write_bytes(jpeg(out))
+    with DB_LOCK:
+        db = load_db()
+        it = next((i for i in db["items"] if i["id"] == did), None)
+        if not it:
+            return
+        old = it["photos"][k].get("proc")
+        it["photos"][k].update(proc=name, engine="bg")
+        save_db(db)
+        if old and old != name and "f" in pathlib.Path(old).stem:
+            (PHOTO_DIR / old).unlink(missing_ok=True)  # попередня заміна фону
+        publish("photo-drafts")
+    tg("sendPhoto", {"chat_id": CHAT, "caption": "Новий фон на першому фото ✅"},
+       {"photo": ("bg.jpg", (PHOTO_DIR / name).read_bytes())}, timeout=120)
+
+
+WORK = queue.Queue()  # готові альбоми: обробляються по одному у фоні, бот тим часом приймає нові
+
+
+def worker():
+    while True:
+        g = WORK.get()
+        try:
+            if "rebg" in g:
+                rebg(g["rebg"])
+            else:
+                handle_group(g)
+        except Exception as e:
+            log("помилка:", e)
+            if "rebg" in g:
+                say(f"Не вдалося замінити фон: {e}")
+            else:
+                say(f"Помилка обробки: {e}\nНадішліть цей альбом ще раз.")
+                try:
+                    expire()  # прибрати недороблену папку, щоб вона не потрапила на GitHub
+                except Exception as e2:
+                    log("expire:", e2)
+        finally:
+            WORK.task_done()
+
+
 def main():
     if not TOKEN:
         sys.exit("TG_TOKEN не задано (див. ~/.olx-env)")
     repo_init()
     tg("setMyCommands", {"commands": [
         {"command": "collect", "description": "Як запустити збір OLX"},
+        {"command": "queue", "description": "Кнопка «📋 Трекер» для черги продавцям"},
         {"command": "list", "description": "Останні речі з фото"},
+        {"command": "fon", "description": "Свій фон для фото речей"},
         {"command": "help", "description": "Як користуватися"}]})
     log("бот запущено;", "тексти Gemini: " + ", ".join(GEM_MODELS) if GEMINI_KEY else "без ключа Gemini — лише фото")
-    offset, group, last_expire = None, None, 0
+    threading.Thread(target=worker, daemon=True).start()
+    sys.path.insert(0, str(ROOT / "collector"))
+    import olx_queue
+    try:
+        olx_queue.serve(lambda r: flush_sent(r))
+        log("черга: розширення може брати її з http://127.0.0.1:%d" % olx_queue.PORT)
+    except OSError as e:
+        log("черга: порт зайнятий —", e)
+    if not KB_FLAG.exists():
+        send_keyboard()
+    # Альбоми, що ще збираються: ключ — media_group_id альбому Telegram (кожен альбом — окрема річ).
+    # Фото без альбому, надіслані підряд з паузою < GROUP_SEC, — одна річ.
+    offset, last_expire, groups, order = None, 0, {}, []
     while True:
         if time.time() - last_expire > 6 * 3600:
             try:
@@ -834,7 +1073,7 @@ def main():
             except Exception as e:
                 log("expire:", e)
             last_expire = time.time()
-        wait = 25 if not group else max(1, int(GROUP_SEC - (time.time() - group["ts"])) + 1)
+        wait = 25 if not groups else max(1, int(min(GROUP_SEC - (time.time() - g["ts"]) for g in groups.values())) + 1)
         q = {"timeout": wait, "allowed_updates": ["message", "callback_query"]}
         if offset:
             q["offset"] = offset
@@ -851,6 +1090,9 @@ def main():
                 d = cb.get("data") or ""
                 if d.startswith("del:"):
                     hint = "Фото видалено" if delete_item(d[4:]) else "Вже видалено"
+                elif d.startswith("bg:"):
+                    WORK.put({"rebg": d[3:]})
+                    hint = "Міняю фон, це до хвилини…"
                 else:
                     try:
                         hint = on_card(cb)
@@ -862,42 +1104,65 @@ def main():
             msg = u.get("message") or {}
             if str((msg.get("chat") or {}).get("id")) != CHAT:
                 continue  # бот лише для власника
+            if msg.get("web_app_data"):
+                on_web_app_data(msg["web_app_data"].get("data") or "")
+                continue
             fid = photo_of(msg)
             cap = msg.get("caption") or ""
+            if fid and BG_CMD.match(cap):
+                try:
+                    set_bg(fid)
+                except Exception as e:
+                    log("set_bg:", e)
+                    say(f"Не вдалося зберегти фон: {e}")
+                continue
             if fid:
                 keep = None
                 m = KEEP_RE.search(cap)
                 if m:
                     keep = m.group(0).lower()
-                group = group or {"photos": [], "captions": []}
-                group["photos"].append({"file_id": fid, "keep": keep})
+                key = msg.get("media_group_id") or "solo"
+                if key not in groups:
+                    groups[key] = {"photos": [], "captions": []}
+                    order.append(key)
+                g = groups[key]
+                g["photos"].append({"file_id": fid, "keep": keep})
                 if cap and not keep:
-                    group["captions"].append(cap)
-                group["ts"] = time.time()
+                    g["captions"].append(cap)
+                g["ts"] = time.time()
+                # новий альбом почався — попередні окремі фото вже повна річ
+                if key != "solo" and "solo" in groups:
+                    WORK.put(groups.pop("solo"))
+                    order.remove("solo")
             elif msg.get("text") and not msg["text"].startswith("/") and on_await_text(msg["text"]):
                 pass
             elif msg.get("text"):
                 rest = handle_text(msg["text"])
-                if rest and group:
-                    group["captions"].append(rest)
-                    group["ts"] = time.time()
+                if rest and order:
+                    g = groups[order[-1]]  # текст — підпис до останньої речі
+                    g["captions"].append(rest)
+                    g["ts"] = time.time()
                 elif rest:
                     say("Спершу надішліть фото. /help — як користуватися.")
         try:
             check_downloads()
         except Exception as e:
             log("збір:", e)
-        if group and time.time() - group["ts"] >= GROUP_SEC:
-            g, group = group, None
-            try:
-                handle_group(g)
-            except Exception as e:
-                log("помилка:", e)
-                say(f"Помилка обробки: {e}\nНадішліть цей альбом ще раз.")
-                try:
-                    expire()  # прибрати недороблену папку, щоб вона не потрапила на GitHub
-                except Exception as e2:
-                    log("expire:", e2)
+        try:  # вкладку OLX закрили посеред черги: надіслане записуємо через 10 хв тиші
+            age = olx_queue.pending_age()
+            if age is not None and age > 600 and not COLLECT_LOCK.locked():
+                threading.Thread(target=flush_sent, daemon=True).start()
+        except Exception as e:
+            log("черга:", e)
+        for key in list(order):
+            g = groups[key]
+            # альбом Telegram приходить за секунди; окремі фото чекаємо GROUP_SEC
+            if time.time() - g["ts"] >= (4 if key != "solo" else GROUP_SEC):
+                WORK.put(groups.pop(key))
+                order.remove(key)
+                n = WORK.qsize()
+                if n > 1:
+                    say(f"Прийняв річ, у черзі {n}. Результати надсилатиму по одній.")
 
 
 def test(src, dst):

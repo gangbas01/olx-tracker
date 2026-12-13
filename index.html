@@ -18,7 +18,7 @@
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-.wrap{padding:12px 14px 90px;max-width:900px;margin:0 auto}
+.wrap{padding:12px 14px calc(var(--qh,0px) + 90px);max-width:900px;margin:0 auto}
 .chips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px}
 .chip{flex:none;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:999px;padding:6px 11px;font:600 13px inherit;display:flex;gap:6px;align-items:center}
 .chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
@@ -49,16 +49,24 @@ input,select{font:15px inherit;padding:8px;border-radius:8px;border:1px solid va
 .t{font-size:13px;font-weight:600;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .price{font-weight:800;font-size:16px}
 .tags{font-size:11px;color:var(--muted)}
-.act{display:flex;gap:5px;margin-top:auto}
+.act{display:flex;flex-wrap:wrap;gap:5px;margin-top:auto}
+.act .btn{flex:1 1 auto;min-width:0;white-space:nowrap}
 .btn{flex:1;border:0;border-radius:8px;padding:8px 6px;font:700 13px inherit;background:var(--accent);color:var(--accent-fg);cursor:pointer}
 .btn.g{background:var(--surface2);color:var(--fg);border:1px solid var(--line)}
 .btn.y{background:var(--st-yes);color:#fff}.btn.n{background:var(--st-no);color:#fff}
 a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
 .empty{grid-column:1/-1;text-align:center;color:var(--muted);padding:30px}
-.queue{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center}
+.queue{z-index:40;position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center}
 .queue[hidden]{display:none}
 .queue span{flex:1;font-size:13px;font-weight:600}
-.toast{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);background:var(--accent);color:var(--accent-fg);padding:8px 14px;border-radius:999px;font-size:13px;display:flex;gap:10px;align-items:center;white-space:nowrap}
+.queue .btn{flex:none;padding:8px 12px;white-space:nowrap}
+.qmodal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;z-index:50}
+.qmodal>div{background:var(--surface);color:var(--fg);width:100%;max-width:520px;max-height:85vh;overflow:auto;border-radius:14px 14px 0 0;padding:14px 16px calc(14px + env(safe-area-inset-bottom))}
+.qmodal h3{margin:0 0 6px;font-size:16px}.qmodal p{margin:6px 0;font-size:13px;color:var(--muted)}
+.qmodal label{display:flex;flex-direction:row;gap:10px;align-items:flex-start;font-weight:600;color:var(--fg);padding:6px 0;border-bottom:1px solid var(--line);font-size:13px}
+.qmodal label input{flex:none;width:18px;height:18px;margin:1px 0 0}
+.qmodal .act{margin-top:10px}
+.toast{z-index:45;position:fixed;left:50%;bottom:max(80px,calc(var(--qh,0px) + 16px));transform:translateX(-50%);background:var(--accent);color:var(--accent-fg);padding:8px 14px;border-radius:999px;font-size:13px;display:flex;gap:10px;align-items:center;white-space:nowrap}
 .toast .undo{border:0;background:transparent;color:var(--accent-fg);font:700 13px inherit;text-decoration:underline;cursor:pointer;padding:0}
 .btn.d{flex:none;background:transparent;color:var(--st-no);border:1px solid var(--st-no);padding:8px 9px}
 .pack{display:grid;gap:8px;font-size:13px}
@@ -131,6 +139,7 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
 </div>
 <div class="queue" id="queue" hidden>
   <span id="qtext"></span>
+  <button class="btn" id="qsend" type="button">📨 Надіслати чергу</button>
 </div>
 
 <script>
@@ -461,6 +470,66 @@ function card(it){
   if(act.children.length)b.append(act);
   el.append(b);return el}
 
+/* «Надіслати чергу»: список «Запит у черзі» → ваше підтвердження → www.olx.ua зі списком у адресі (#olxq=…, на сервер не йде).
+   Пише закладка «Черга OLX» (collector/send_queue.js) у звичайному браузері: два короткі повідомлення, щоразу інші слова,
+   паузи між продавцями. Після відправки бот на комп'ютері пише їх у replies.json як «sent» → тут вони самі йдуть у «Чекаємо». */
+function b64u(o){const u8=new TextEncoder().encode(JSON.stringify(o));let s="";u8.forEach(c=>s+=String.fromCharCode(c));
+  return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}
+function sendQueue(){
+  const q1=items.filter(i=>i.status==="q1"&&i.url);if(!q1.length)return toast("Черга порожня");
+  const m=h("div","qmodal"),c=h("div");m.append(c);m.onclick=e=>{if(e.target===m)m.remove()};
+  c.append(h("h3",null,"Написати продавцям: "+q1.length),
+    h("p",null,"Кожному — два короткі повідомлення («Добрий день!» + «Ще в наявності?» тощо, щоразу інакше), між продавцями пауза 1–2 хв. Зніміть галочку, кому не писати."));
+  const boxes=q1.map(it=>{const l=h("label"),cb=document.createElement("input");cb.type="checkbox";cb.checked=true;
+    l.append(cb,h("span",null,(it.price?it.price.toLocaleString("uk-UA")+" ₴ · ":"")+it.title));c.append(l);return[it,cb]});
+  const act=h("div","act"),yes=h("button","btn","Так, надіслати"),no=h("button","btn g","Скасувати");yes.type=no.type="button";
+  const upd=()=>{const n=boxes.filter(b=>b[1].checked).length;yes.textContent="Так, надіслати ("+n+")";yes.disabled=!n};
+  boxes.forEach(b=>b[1].onchange=upd);upd();
+  no.onclick=()=>m.remove();
+  yes.onclick=()=>{const sel=boxes.filter(b=>b[1].checked).map(([it])=>{let p="";try{p=new URL(it.url).pathname}catch(e){}
+      return{id:String(it.id),p,t:(it.title||"").slice(0,50)}}).filter(x=>x.p);
+    const url=OLX_HOME+"#olxq="+b64u(sel);m.remove();
+    const phone=(tg&&["android","ios"].includes(tg.platform))||/Android|iPhone|iPad/i.test(navigator.userAgent);
+    /* Відкрито кнопкою «📋 Трекер» у чаті бота → черга йде боту (sendData закриває трекер), далі www.olx.ua у Chrome
+       з розширенням «OLX трекер» сам покаже список. Інакше (меню/посилання) sendData не працює — показуємо посилання. */
+    if(tg&&tg.sendData&&tg.initData&&!(tg.initDataUnsafe||{}).query_id){
+      try{tg.sendData(JSON.stringify({olxq:sel.map(x=>x.id)}))}catch(e){}
+      setTimeout(()=>queueHowto(phone,url),1500)}
+    else queueHowto(phone,url)};
+  act.append(yes,no);c.append(act,h("p",null,"Пише закладка «Черга OLX» на www.olx.ua на комп'ютері (як «Збір OLX»). Після відправки бот сам позначить «Надіслано»."));
+  document.body.append(m)}
+/* Після «Так, надіслати»: сам OLX нічого не пише — пише закладка «Черга OLX» у Chrome.
+   Telegram може відкрити посилання у своєму вбудованому браузері (там закладок немає), тому посилання копіюємо
+   і вставляємо в адресний рядок Chrome. */
+const ZBIR_URL="https://gangbas01.github.io/olx-tracker/zbir.html";
+function copyText(t,field){
+  const ok=()=>toast("Скопійовано — вставте в адресний рядок Chrome (Ctrl+L, Ctrl+V, Enter)");
+  const old=()=>{field.focus();field.select();let r=false;try{r=document.execCommand("copy")}catch(e){}
+    r?ok():toast("Натисніть Ctrl+C — посилання виділене")};
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok,old);else old()}
+function queueHowto(phone,url){
+  const m=h("div","qmodal"),c=h("div");m.append(c);m.onclick=e=>{if(e.target===m)m.remove()};
+  if(phone){c.append(h("h3",null,"Надсилання працює лише з комп'ютера"),
+    h("p",null,"Відкрийте трекер кнопкою «📋 Трекер» під полем вводу в чаті бота (/queue її покаже) і натисніть «📨 Надіслати чергу» ще раз — черга піде боту, а www.olx.ua у Chrome на комп'ютері сам покаже список."));
+    const ok=h("button","btn","Зрозуміло");ok.type="button";ok.onclick=()=>m.remove();const act=h("div","act");act.append(ok);c.append(act);
+    document.body.append(m);return}
+  c.append(h("h3",null,"Відкрийте чергу в Chrome"),
+    h("p",null,"Без копіювання: відкривайте трекер кнопкою «📋 Трекер» під полем вводу в чаті бота (/queue її покаже) — тоді черга піде боту, а www.olx.ua у Chrome з розширенням «OLX трекер» сам покаже список."));
+  const ol=h("ol");ol.style.cssText="margin:6px 0 6px 18px;padding:0;font-size:14px;line-height:1.5";
+  ["Натисніть «Скопіювати посилання» нижче.",
+   "У Chrome: Ctrl+L, Ctrl+V, Enter — відкриється OLX (сам він нічого не надсилає).",
+   "Там на панелі закладок натисніть «Черга OLX», потім «Почати». Вкладку не закривайте, поки не буде «Готово»."].forEach(t=>ol.append(h("li",null,t)));
+  const f=document.createElement("textarea");f.readOnly=true;f.rows=2;f.value=url;
+  f.style.cssText="width:100%;box-sizing:border-box;font:11px monospace;border:1px solid var(--line);border-radius:8px;padding:6px;background:var(--surface2);color:var(--muted)";
+  const act=h("div","act"),cp=h("button","btn","📋 Скопіювати посилання"),cl=h("button","btn g","Закрити");cp.type=cl.type="button";
+  cp.onclick=()=>copyText(url,f);cl.onclick=()=>m.remove();act.append(cp,cl);
+  const zf=document.createElement("textarea");zf.readOnly=true;zf.rows=1;zf.value=ZBIR_URL;zf.style.cssText=f.style.cssText;
+  const zb=h("button","btn g","Скопіювати адресу сторінки із закладкою");zb.type="button";zb.onclick=()=>copyText(ZBIR_URL,zf);
+  const zact=h("div","act");zact.append(zb);
+  c.append(ol,act,f,h("p",null,"Немає закладки «Черга OLX»? Відкрийте в Chrome цю сторінку і перетягніть синю кнопку «Черга OLX» на панель закладок (Ctrl+Shift+B показує панель):"),zf,zact);
+  document.body.append(m)}
+$("qsend").onclick=sendQueue;
+
 function render(){
   /* Нові оголошення, зняті з OLX або старші за 30 днів, ховаємо самі. З чим ви вже працюєте — лишається. */
   const live=items.filter(i=>i.status!=="deleted"&&!((i.status||"new")==="new"&&stale(i)));
@@ -492,6 +561,8 @@ function render(){
   const q1=items.filter(i=>i.status==="q1");
   $("queue").hidden=!q1.length;
   $("qtext").textContent="У черзі: "+q1.length;
+  /* Панель черги закріплена внизу: відсуваємо список і підказки над нею, щоб вона не перекривала кнопки карток */
+  document.documentElement.style.setProperty("--qh",q1.length?$("queue").offsetHeight+"px":"0px");
 }
 
 /* Вхід за кодом: запитується один раз, на пристрої запам'ятовується. Зберігається лише SHA-256 від коду. */
@@ -526,7 +597,7 @@ gate().then(()=>fetch("items.json?"+Date.now())).then(r=>r.json()).then(async d=
     if((i.status==="wait"||i.status==="ask2")&&!i.sentAt){i.sentAt=Date.now();store.set("t_"+i.id,String(i.sentAt))}
     const r=RP[i.id];if(r){i.reply=r.msg;
       if(!rk["r_"+i.id]&&(i.status==="q1"||i.status==="wait")){const to=r.st==="sent"?"wait":r.st;
-        if(to!==i.status&&ST[to]){if(to==="wait"&&!i.sentAt){i.sentAt=Date.now();store.set("t_"+i.id,String(i.sentAt))}
+        if(to!==i.status&&ST[to]){if(to==="wait"&&!i.sentAt){i.sentAt=+r.at||Date.now();store.set("t_"+i.id,String(i.sentAt))}
           i.status=to;store.set("s_"+i.id,to)}
         if(r.st!=="sent")store.set("r_"+i.id,"1")}}});
   render();setInterval(render,60000);
