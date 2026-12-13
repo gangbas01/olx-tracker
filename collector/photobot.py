@@ -107,6 +107,7 @@ Rispondi SOLO con JSON valido, senza testo intorno:
 # Підпис фото, який означає «не обробляти»: бирки, склад, дефекти.
 KEEP_RE = re.compile(r"бирк|бірк|етикет|этикет|склад|состав|дефект|пляма|пятн|дірк|дырк|затяж|оригінал|оригинал|#o\b|#orig|label|tag\b", re.I)
 OLX_RE = re.compile(r"\b(ID[0-9A-Za-z]{4,})\b")
+OLX_LINK = re.compile(r"https?://(?:www\.|m\.)?olx\.ua/\S+", re.I)
 
 
 LOG_FILE = pathlib.Path.home() / "olx-photobot.log"
@@ -345,6 +346,10 @@ def write_text(images, caption, olx):
     olx_txt = "—"
     if olx and olx.get("title"):
         olx_txt = f"{olx['title']}" + (f" ({olx['price']} грн)" if olx.get("price") else "")
+        if olx.get("size"):
+            olx_txt += f"; розмір на OLX: {olx['size']}"
+        if olx.get("desc"):
+            olx_txt += "\nОпис продавця (українською, лише як підказка; бирка на фото важливіша): " + olx["desc"][:900]
     parts = [{"text": TEXT_PROMPT.format(caption=caption or "—", olx=olx_txt)}]
     for k, im in enumerate(images[:MAX_AI_PHOTOS], 1):
         parts.append({"text": f"Foto {k}:"})
@@ -452,6 +457,80 @@ def olx_item(text):
     return {"id": oid}
 
 
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36",
+      "Accept-Language": "uk,ru;q=0.8,en;q=0.6"}
+
+
+def http_get(url, timeout=40):
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
+                return r.read()
+        except Exception as e:
+            log("http:", url[:80], e)
+            time.sleep(3 * (attempt + 1))
+    return None
+
+
+def olx_fetch(url):
+    """Фото й дані оголошення OLX: спершу items.json трекера, далі сама сторінка (JSON-LD / og:image)."""
+    info = olx_item(url) or {}
+    info = dict(info, url=info.get("url") or url)
+    photos, desc = [], ""
+    try:
+        items = json.loads((ROOT / "items.json").read_text(encoding="utf-8"))
+        full = next((i for i in items if i.get("id") == info.get("id")), None) or {}
+        photos = list(full.get("photos") or [])
+        info.setdefault("size", full.get("size"))
+    except Exception:
+        pass
+    html = http_get(url)
+    if html:
+        h = html.decode("utf-8", "replace")
+        for blk in re.findall(r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>', h, re.S):
+            try:
+                j = json.loads(blk)
+            except Exception:
+                continue
+            for o in (j if isinstance(j, list) else [j]):
+                if not isinstance(o, dict) or o.get("@type") not in ("Product", "Offer", "IndividualProduct"):
+                    continue
+                img = o.get("image") or []
+                img = [img] if isinstance(img, str) else [x if isinstance(x, str) else x.get("url", "") for x in img]
+                if img and len(img) >= len(photos):
+                    photos = [x for x in img if x]
+                desc = desc or str(o.get("description") or "")
+                info.setdefault("title", o.get("name"))
+                off = o.get("offers") or {}
+                if isinstance(off, dict) and off.get("price") and not info.get("price"):
+                    info["price"] = off.get("price")
+        if not photos:
+            photos = re.findall(r'<meta property="og:image" content="([^"]+)"', h)
+        if not info.get("title"):
+            m = re.search(r'<meta property="og:title" content="([^"]+)"', h)
+            info["title"] = m and m.group(1)
+    # більший розмір фото
+    big = []
+    for u in photos:
+        u = u.replace("{width}x{height}", "1000x1333")
+        u = re.sub(r";s=\d+x\d+", ";s=1000x1333", u)
+        if u not in big:
+            big.append(u)
+    info["desc"] = re.sub(r"\s+", " ", desc).strip()
+    return info, big[:MAX_PHOTOS]
+
+
+def olx_job(url):
+    """Посилання OLX у чат → фото з оголошення, фон на першому фото, тексти, картка (як для своїх фото)."""
+    say("Беру фото й опис з OLX…")
+    info, photos = olx_fetch(url)
+    if not photos:
+        say("Не вдалося взяти фото з цього оголошення (OLX не віддав сторінку). Спробуйте ще раз пізніше.")
+        return
+    handle_group({"photos": [{"url": u, "keep": None} for u in photos], "captions": [url],
+                  "olx_info": info, "bg": True})
+
+
 def new_id():
     return datetime.datetime.now().strftime("p%y%m%d-%H%M%S-") + "".join(random.choices(string.ascii_lowercase, k=3))
 
@@ -491,7 +570,7 @@ def expire():
 
 def handle_group(group):
     caption = " ".join(c for c in group["captions"] if c).strip()
-    olx = olx_item(caption)
+    olx = group.get("olx_info") or olx_item(caption)
     did = new_id()
     folder = PHOTO_DIR / did
     folder.mkdir(parents=True)
@@ -500,7 +579,7 @@ def handle_group(group):
     notes, got = [], []  # got: (n, im, keep)
     for n, ph in enumerate(group["photos"][:MAX_PHOTOS], 1):
         try:
-            data = download(ph["file_id"])
+            data = http_get(ph["url"]) if ph.get("url") else download(ph["file_id"])
         except Exception as e:
             log("download:", e)
             data = None
@@ -542,7 +621,7 @@ def handle_group(group):
             previews.append(folder / f"{n}o.jpg")
         else:
             try:
-                out, engine = process(im, with_bg=AUTO_BG and not bg_done)
+                out, engine = process(im, with_bg=(AUTO_BG or group.get("bg")) and not bg_done)
             except Exception as e:
                 log("process:", e)
                 out, engine = im, "orig"
@@ -551,9 +630,11 @@ def handle_group(group):
             rec.update(proc=f"{did}/{n}p.jpg", engine=engine)
             previews.append(folder / f"{n}p.jpg")
         photos.append(rec)
+    if olx:
+        olx = {k: v for k, v in olx.items() if k != "desc"}
     item = {"id": did, "created": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
             "caption": caption, "olx": olx, "photos": photos, "text": text, "status": "new",
-            "size": size_from(caption) or norm_size((text or {}).get("size")),
+            "size": (size_from(caption) if not group.get("olx_info") else None) or norm_size((text or {}).get("size")),
             "gender": gender_from((text or {}).get("gender")), "price": None}
     with DB_LOCK:
         db = load_db()
@@ -1039,6 +1120,8 @@ def worker():
         try:
             if "rebg" in g:
                 rebg(g["rebg"])
+            elif "olx" in g:
+                olx_job(g["olx"])
             else:
                 handle_group(g)
         except Exception as e:
@@ -1149,6 +1232,10 @@ def main():
                     order.remove("solo")
             elif msg.get("text") and not msg["text"].startswith("/") and on_await_text(msg["text"]):
                 pass
+            elif msg.get("text") and not order and OLX_LINK.search(msg["text"]):
+                WORK.put({"olx": OLX_LINK.search(msg["text"]).group(0)})
+                if WORK.qsize() > 1:
+                    say(f"Прийняв посилання, у черзі {WORK.qsize()}.")
             elif msg.get("text"):
                 rest = handle_text(msg["text"])
                 if rest and order:
