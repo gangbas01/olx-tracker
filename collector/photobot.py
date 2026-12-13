@@ -521,14 +521,16 @@ def olx_fetch(url):
 
 
 def olx_job(url):
-    """Посилання OLX у чат → фото з оголошення, фон на першому фото, тексти, картка (як для своїх фото)."""
+    """Посилання OLX у чат → фото з оголошення, тексти, картка (як для своїх фото).
+    Фон не міняється (на фото продавців часто килимки й інші предмети — rembg приймає їх за річ);
+    за бажанням — кнопка «🖼 Замінити фон», скасувати — «↩ Оригінальне фото»."""
     say("Беру фото й опис з OLX…")
     info, photos = olx_fetch(url)
     if not photos:
         say("Не вдалося взяти фото з цього оголошення (OLX не віддав сторінку). Спробуйте ще раз пізніше.")
         return
     handle_group({"photos": [{"url": u, "keep": None} for u in photos], "captions": [url],
-                  "olx_info": info, "bg": True})
+                  "olx_info": info, "bg": AUTO_BG})
 
 
 def new_id():
@@ -749,7 +751,8 @@ def card_kb(item):
             [{"text": "✅ В чернетку", "callback_data": f"s:{did}:q"},
              {"text": "❌ Відмінити", "callback_data": f"s:{did}:cancel"}],
             [{"text": "🖼 Замінити фон", "callback_data": f"bg:{did}"},
-             {"text": "🗑 Видалити фото", "callback_data": f"del:{did}"}]]
+             {"text": "↩ Оригінальне фото", "callback_data": f"ub:{did}"}],
+            [{"text": "🗑 Видалити фото", "callback_data": f"del:{did}"}]]
     return {"inline_keyboard": rows}
 
 
@@ -1111,6 +1114,35 @@ def rebg(did):
        {"photo": ("bg.jpg", (PHOTO_DIR / name).read_bytes())}, timeout=120)
 
 
+def unbg(did):
+    """Кнопка «↩ Оригінальне фото»: перше фото — знову без заміни фону (лише світло)."""
+    with DB_LOCK:
+        db = load_db()
+        item = next((i for i in db["items"] if i["id"] == did), None)
+        if not item:
+            say("Цієї речі вже немає.")
+            return
+        k, rec = next(((k, r) for k, r in enumerate(item["photos"]) if not r.get("keep")), (None, None))
+        if rec is None or rec.get("engine") != "bg":
+            say("На першому фото фон і так оригінальний.")
+            return
+        src = PHOTO_DIR / rec["orig"]
+        if not src.exists():
+            say("Оригінал фото вже видалено з комп'ютера.")
+            return
+        name = f"{did}/{pathlib.Path(rec['orig']).stem[:-1]}p.jpg"
+        out, engine = process(Image.open(src).convert("RGB"), with_bg=False)
+        (PHOTO_DIR / name).write_bytes(jpeg(out))
+        old = rec.get("proc")
+        rec.update(proc=name, engine=engine)
+        save_db(db)
+        if old and old != name:
+            (PHOTO_DIR / old).unlink(missing_ok=True)
+        publish("photo-drafts")
+    tg("sendPhoto", {"chat_id": CHAT, "caption": "Повернув оригінальний фон на першому фото ✅"},
+       {"photo": ("1.jpg", (PHOTO_DIR / name).read_bytes())}, timeout=120)
+
+
 WORK = queue.Queue()  # готові альбоми: обробляються по одному у фоні, бот тим часом приймає нові
 
 
@@ -1120,14 +1152,16 @@ def worker():
         try:
             if "rebg" in g:
                 rebg(g["rebg"])
+            elif "unbg" in g:
+                unbg(g["unbg"])
             elif "olx" in g:
                 olx_job(g["olx"])
             else:
                 handle_group(g)
         except Exception as e:
             log("помилка:", e)
-            if "rebg" in g:
-                say(f"Не вдалося замінити фон: {e}")
+            if "rebg" in g or "unbg" in g:
+                say(f"Не вдалося змінити фон: {e}")
             else:
                 say(f"Помилка обробки: {e}\nНадішліть цей альбом ще раз.")
                 try:
@@ -1189,6 +1223,9 @@ def main():
                 elif d.startswith("bg:"):
                     WORK.put({"rebg": d[3:]})
                     hint = "Міняю фон, це до хвилини…"
+                elif d.startswith("ub:"):
+                    WORK.put({"unbg": d[3:]})
+                    hint = "Повертаю оригінал…"
                 else:
                     try:
                         hint = on_card(cb)
