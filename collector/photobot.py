@@ -34,6 +34,7 @@
   PHOTO_DIR           робоча копія гілки photo-drafts, за замовчуванням ~/olx-photos
   PHOTO_KEEP_DAYS     скільки днів тримати фото, за замовчуванням 21
   PHOTO_BG            0 — не міняти фон у безкоштовному режимі навіть якщо є rembg
+  PHOTO_BG_AUTO       1 — автоматично міняти фон на першому фото нових речей (за замовчуванням вимкнено)
 """
 import base64, datetime, io, json, os, pathlib, random, re, shutil, string, subprocess, sys, time
 import queue, threading, urllib.error, urllib.parse, urllib.request
@@ -64,6 +65,8 @@ GEM_MODELS = [m.strip() for m in os.environ.get(
 PHOTO_DIR = pathlib.Path(os.path.expanduser(os.environ.get("PHOTO_DIR", "~/olx-photos")))
 KEEP_DAYS = int(os.environ.get("PHOTO_KEEP_DAYS", "21"))
 USE_BG = os.environ.get("PHOTO_BG", "1") != "0"
+# Автозаміна фону на першому фото нових речей — вимкнена: монтаж видно. Фон — лише кнопкою «🖼 Замінити фон».
+AUTO_BG = os.environ.get("PHOTO_BG_AUTO", "0") == "1"
 BRANCH = "photo-drafts"
 REPO_URL = os.environ.get("PHOTO_REPO_URL", "https://github.com/gangbas01/olx-tracker.git")
 APP_URL = "https://gangbas01.github.io/olx-tracker/?tab=photos"
@@ -539,7 +542,7 @@ def handle_group(group):
             previews.append(folder / f"{n}o.jpg")
         else:
             try:
-                out, engine = process(im, with_bg=not bg_done)
+                out, engine = process(im, with_bg=AUTO_BG and not bg_done)
             except Exception as e:
                 log("process:", e)
                 out, engine = im, "orig"
@@ -879,6 +882,10 @@ def on_web_app_data(data):
     import olx_queue
     try:
         d = json.loads(data)
+        if d.get("rebg"):  # кнопка «🖼 Замінити фон» у трекері
+            WORK.put({"rebg": str(d["rebg"])})
+            say("Міняю фон на першому фото, це до хвилини…")
+            return
         n = olx_queue.set_queue(d.get("olxq") or [], ROOT)
     except Exception as e:
         log("черга: помилка", e)
@@ -928,6 +935,11 @@ BG_CMD = re.compile(r"\s*/(fon|фон|bg)\b", re.I)
 
 def handle_text(text):
     t = text.strip()
+    m = re.match(r"/start\s+bg_([\w-]+)$", t)
+    if m:  # «🖼 Замінити фон» у трекері, відкритому не з кнопки під полем вводу
+        WORK.put({"rebg": m.group(1)})
+        say("Міняю фон на першому фото, це до хвилини…")
+        return None
     if BG_CMD.match(t):
         if re.search(r"станд|бетон|default|reset|скин", t, re.I):
             CUSTOM_BG.unlink(missing_ok=True)
@@ -976,8 +988,9 @@ def set_bg(fid):
     im = load(data)
     im.thumbnail((2400, 2400))
     im.save(CUSTOM_BG, "JPEG", quality=92)
-    say("Фон збережено ✅ Тепер він ставиться на перше фото кожної нової речі.\n"
-        "Для вже надісланої речі натисніть «🖼 Замінити фон» під її карткою.\n"
+    say("Фон збережено ✅ Щоб поставити його на перше фото речі, натисніть «🖼 Замінити фон» під карткою "
+        "(або в трекері, вкладка «Фото»). Оригінали фото не змінюються.\n"
+        "Найприродніше виходить фон, знятий строго згори, з тієї ж висоти й при тому ж світлі, без сторонніх предметів.\n"
         "Повернути стандартний бетон: /fon стандарт")
 
 

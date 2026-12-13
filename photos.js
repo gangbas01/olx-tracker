@@ -7,6 +7,7 @@
 (function(){
   const RAW="https://raw.githubusercontent.com/gangbas01/olx-tracker/photo-drafts/";
   const API="https://api.github.com/repos/gangbas01/olx-tracker/contents/drafts.json?ref=photo-drafts";
+  const BOT="my88_olx77_tracker_bot";
   const $=id=>document.getElementById(id);
   const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
   const PST={none:["Нова","var(--st-new)"],q:["У черзі на чернетку","var(--st-wait)"],draft:["Чернетка готова · перевірте й опублікуйте","var(--st-yes)"],cancel:["Відмінено","var(--st-no)"]};
@@ -50,6 +51,14 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
   const st=(k,v)=>{if(typeof store!=="undefined")store.set(k,v)};
   function setP(it,s){it.ps=s;st("ph_"+it.id,s==="none"?"":s);
     if(typeof tg!=="undefined"&&tg&&tg.HapticFeedback)tg.HapticFeedback.selectionChanged();prender()}
+  /* «Замінити фон»: просимо бота поставити поточний фон (/fon) на перше фото.
+     Трекер з кнопки «📋 Трекер» передає запит через sendData (вікно закриється, фото прийде в чат);
+     інакше — посилання t.me/<бот>?start=bg_<id>. */
+  function rebg(it){
+    const T=typeof tg!=="undefined"&&tg;
+    if(T&&!T.initData&&T.sendData){T.sendData(JSON.stringify({rebg:it.id}));return}
+    const u="https://t.me/"+BOT+"?start=bg_"+it.id;
+    if(T&&T.openTelegramLink)T.openTelegramLink(u);else window.open(u,"_blank")}
   const choice=(it,i)=>{const p=it.photos[i];return p.proc?(it.pc[i]||"p"):"o"};
   function toggle(it,i){if(!it.photos[i].proc)return;
     const s=it.photos.map((_,k)=>choice(it,k));s[i]=s[i]==="p"?"o":"p";it.pc=s.join("");st("pc_"+it.id,it.pc);prender()}
@@ -93,6 +102,7 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
     if(s==="none"){btn("В чернетку Vinted","y",()=>setP(it,"q"));btn("Відмінити","n",()=>setP(it,"cancel"))}
     if(s==="q"){btn("Чернетку створено","y",()=>setP(it,"draft"));btn("Скасувати","g",()=>setP(it,"none"))}
     if(s==="draft"||s==="cancel")btn("↺ Повернути","g",()=>setP(it,"none"));
+    if(s!=="cancel")btn("🖼 Замінити фон","g",()=>rebg(it));
     b.append(act);c.append(gal,b);return c;
   }
 
@@ -102,7 +112,7 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
     const cnt=k=>pitems.filter(i=>(i.ps||"none")===k).length;
     const ch=$("pchips");ch.replaceChildren();
     for(const [k,n] of F){const x=el("button","chip");x.type="button";x.setAttribute("aria-pressed",String(pf===k));x.append(n+" ",el("b",null,String(cnt(k))));x.onclick=()=>{pf=k;prender()};ch.append(x)}
-    $("pinfo").textContent="Чергу для Vinted ставить кнопка «В чернетку» в чаті бота. Тап по фото — оброблене ↔ оригінал. Оновлено: "+(updated||"—")+". Фото видаляються з GitHub через 21 день або кнопкою «Видалити» в чаті бота.";
+    $("pinfo").textContent="Чергу для Vinted ставить кнопка «В чернетку» в чаті бота. Тап по фото — оброблене ↔ оригінал. «🖼 Замінити фон» — бот поставить ваш фон (/fon) на перше фото й надішле його в чат; тут воно оновиться за хвилину. Оновлено: "+(updated||"—")+". Фото видаляються з GitHub через 21 день або кнопкою «Видалити» в чаті бота.";
     const list=pitems.filter(i=>(i.ps||"none")===pf);
     $("pgrid").replaceChildren(...(list.length?list.map(card):[el("div","empty",pf==="none"?"Надішліть фото речі боту — вона з'явиться тут":"Нічого немає")]));
     const n=cnt("q");pq.hidden=!n;pq.firstChild.textContent="Фото в черзі на чернетку: "+n;
