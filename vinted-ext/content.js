@@ -98,12 +98,45 @@
     panel.append(go);
   }
 
+  /* Повідомити бота (через bg.js), що ці речі вже на Vinted — він прибере їх із черги «В чернетку». */
+  const tellBot = ids => { if (ids.length) try { chrome.runtime.sendMessage({ drafted: ids }, () => void chrome.runtime.lastError); } catch (e) {} };
+
   /* Натиснули на сторінці «Save draft» (будь-якою мовою) — річ із черги вважаємо зробленою */
   document.addEventListener("click", e => {
     const b = e.target.closest && e.target.closest("button");
-    if (current && b && !panel.contains(b) && /save draft|salva.*bozza|bozza|brouillon|entwurf|borrador|szkic/i.test(b.textContent || ""))
+    if (current && b && !panel.contains(b) && /save draft|salva.*bozza|bozza|brouillon|entwurf|borrador|szkic/i.test(b.textContent || "")) {
       addDone(current.id);
+      tellBot([current.id]);
+    }
   }, true);
+
+  /* Звірка: речі з черги, чия назва вже є серед ваших речей на Vinted (чернетки й оголошення),
+     прибираються з черги. Так черга чиста, навіть якщо чернетку зберегли без панелі. Раз на 10 хв. */
+  async function sync() {
+    const KEY = "lastSync", now = Date.now();
+    const last = await new Promise(r => chrome.storage.local.get({ [KEY]: 0 }, v => r(v[KEY])));
+    if (now - last < 10 * 60 * 1000) return;
+    chrome.storage.local.set({ [KEY]: now });
+    try {
+      const me = ((await (await fetch("/api/v2/users/current", { headers: { accept: "application/json" } })).json()) || {}).user;
+      if (!me || !me.id) return;
+      const norm = t => (t || "").toLowerCase().replace(/\s+/g, " ").trim();
+      const mine = new Set();
+      for (let p = 1; p <= 5; p++) {
+        const r = await fetch(`/api/v2/wardrobe/${me.id}/items?page=${p}&per_page=96&order=newest_first`, { headers: { accept: "application/json" } });
+        if (!r.ok) break;
+        const items = (await r.json()).items || [];
+        items.forEach(i => mine.add(norm(i.title)));
+        if (items.length < 96) break;
+      }
+      let d = null;
+      try { const r = await fetch(API, { headers: { Accept: "application/vnd.github.raw+json" }, cache: "no-store" }); if (r.ok) d = await r.json(); } catch (e) {}
+      if (!d) d = await (await fetch(RAW + "drafts.json?t=" + now, { cache: "no-store" })).json();
+      const ids = (d.items || []).filter(i => ["q", "new"].includes(i.status || "new") && i.text && mine.has(norm(i.text.title))).map(i => i.id);
+      tellBot(ids);
+    } catch (e) {}
+  }
+  setTimeout(sync, 3000);
 
   /* Vinted скидає ціну, коли обирають категорію (поле показує €, а в чернетку йде 0).
      Тому після кожної зміни категорії вводимо ціну ще раз. */
