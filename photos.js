@@ -81,7 +81,7 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
     const b=el("div","b");
     const title=(it.olx&&it.olx.title)||it.caption||"Без підпису";
     b.append(el("div","t",title));
-    const meta=[it.created,it.photos.length+" фото",it.size?"розмір "+it.size:"",it.price?"€"+it.price:"",it.olx&&it.olx.price?it.olx.price+" ₴ на OLX":"",vp?"≈ €"+vp+" для Vinted":"",PST[s][0]].filter(Boolean);
+    const meta=[it.created,it.photos.length+" фото",it.size?"розмір "+it.size:"",it.price?"€"+it.price:"",it.olx&&it.olx.price?it.olx.price+" ₴ на "+(it.olx.src==="shafa"?"Shafa":"OLX"):"",vp?"≈ €"+vp+" для Vinted":"",PST[s][0]].filter(Boolean);
     b.append(el("div","tags",meta.join(" · ")));
     if(it.caption&&it.olx&&it.olx.title)b.append(el("div","tags","Підпис: "+it.caption));
     const notes=it.photos.map((p,i)=>p.note?"фото "+(i+1)+": "+p.note:"").filter(Boolean);
@@ -95,7 +95,7 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
       const r=el("div","row");r.append(cp("Копіювати назву",()=>tx.title),cp("Копіювати опис",()=>(tx.description+"\n\n"+(tx.hashtags||"")).trim()));
       pk.append(r);b.append(pk)}
     else b.append(el("div","tags","Тексти ще не написані (немає ключа Gemini у бота) — напише задача чернеток."));
-    if(it.olx&&it.olx.url){const a=el("a","lnk","Оголошення OLX ↗");a.href=it.olx.url;a.target="_blank";a.rel="noopener";
+    if(it.olx&&it.olx.url){const a=el("a","lnk","Оголошення "+(it.olx.src==="shafa"?"Shafa":"OLX")+" ↗");a.href=it.olx.url;a.target="_blank";a.rel="noopener";
       a.onclick=e=>{if(typeof tg!=="undefined"&&tg){e.preventDefault();tg.openLink(it.olx.url)}};b.append(a)}
     const act=el("div","act");
     const btn=(t,cls,fn)=>{const x=el("button","btn "+cls,t);x.type="button";x.onclick=fn;act.append(x)};

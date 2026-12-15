@@ -9,6 +9,9 @@
 Як користуватися:
   * Надішліть боту альбом фото однієї речі. Підпис до альбому — ID або посилання OLX
     (тоді в трекері підтягнеться назва й ціна) або просто опис («куртка TNF M»).
+  * Посилання Shafa (окремим повідомленням або в підписі до альбому) — бот бере з оголошення назву,
+    ціну, бренд, розмір і опис як підказку для тексту. Фото з Shafa НЕ береться (умови Shafa §6.2, §3.18):
+    фото речі — ваші власні.
   * Фото бирки, складу, дефектів — з підписом «бирка» / «склад» / «дефект» / «оригінал»:
     такі фото НЕ обробляються (ні ШІ, ні світло), ідуть як є.
   * Фото, що прийшли з паузою до GROUP_SEC секунд, — одна річ.
@@ -82,7 +85,7 @@ Alcune foto possono essere etichette (marca, taglia, composizione), primi piani 
 la TAGLIA va letta dall'etichetta, se si vede.
 
 Dati dal venditore: {caption}
-Annuncio originale OLX (in ucraino/russo): {olx}
+Annuncio originale OLX/Shafa (in ucraino/russo): {olx}
 
 Regole:
 - Titolo (massimo 60 caratteri): capo + marca + colore + "Taglia X" (se la taglia è nota) + 1-2 parole di stile.
@@ -108,6 +111,9 @@ Rispondi SOLO con JSON valido, senza testo intorno:
 KEEP_RE = re.compile(r"бирк|бірк|етикет|этикет|склад|состав|дефект|пляма|пятн|дірк|дырк|затяж|оригінал|оригинал|#o\b|#orig|label|tag\b", re.I)
 OLX_RE = re.compile(r"\b(ID[0-9A-Za-z]{4,})\b")
 OLX_LINK = re.compile(r"https?://(?:www\.|m\.)?olx\.ua/\S+", re.I)
+# Shafa: посилання з сайту й з кнопки «Поділитися» в додатку (shafa.ua/uk/item/227058290-…, інколи без /uk/ або з ?utm…)
+SHAFA_LINK = re.compile(r"https?://(?:[\w-]+\.)*shafa\.ua/\S+", re.I)
+SHAFA_WAIT_SEC = 30 * 60  # скільки чекати на ваші фото після посилання Shafa
 
 
 LOG_FILE = pathlib.Path.home() / "olx-photobot.log"
@@ -347,7 +353,7 @@ def write_text(images, caption, olx):
     if olx and olx.get("title"):
         olx_txt = f"{olx['title']}" + (f" ({olx['price']} грн)" if olx.get("price") else "")
         if olx.get("size"):
-            olx_txt += f"; розмір на OLX: {olx['size']}"
+            olx_txt += f"; розмір на {'Shafa' if olx.get('src') == 'shafa' else 'OLX'}: {olx['size']}"
         if olx.get("desc"):
             olx_txt += "\nОпис продавця (українською, лише як підказка; бирка на фото важливіша): " + olx["desc"][:900]
     parts = [{"text": TEXT_PROMPT.format(caption=caption or "—", olx=olx_txt)}]
@@ -520,6 +526,89 @@ def olx_fetch(url):
     return info, big[:MAX_PHOTOS]
 
 
+def shafa_fetch(url):
+    """Дані оголошення Shafa для текстів: назва, ціна, бренд, розмір, опис продавця. БЕЗ ФОТО.
+    Умови Shafa (§6.2, §3.18) забороняють копіювати їхній вміст і брати фото з інтернету, а Vinted хоче
+    ваші власні фото, тож фото речі ви знімаєте самі — бот лише підставляє факти з оголошення як підказку.
+    Повертає dict або None, якщо сторінка не відкрилась."""
+    html = http_get(url)
+    if not html:
+        return None
+    h = html.decode("utf-8", "replace")
+    meta = lambda prop: (lambda m: m and _unhtml(m.group(1)))(
+        re.search(r'<meta[^>]+(?:property|name)="%s"[^>]+content="([^"]*)"' % re.escape(prop), h))
+    canon = meta("og:url") or url
+    m = re.search(r"/item/(\d+)", canon) or re.search(r"/item/(\d+)", url)
+    info = {"src": "shafa", "id": "shafa-" + m.group(1) if m else None, "url": canon.split("#")[0]}
+    desc = ""
+    for blk in re.findall(r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>', h, re.S):
+        try:
+            j = json.loads(blk)
+        except Exception:
+            continue
+        for o in (j if isinstance(j, list) else [j]):
+            if isinstance(o, dict) and o.get("@type") == "Product":
+                info["title"] = o.get("name")
+                desc = str(o.get("description") or "")
+                b = o.get("brand")
+                info["brand"] = b.get("name") if isinstance(b, dict) else b
+                off = o.get("offers") or {}
+                if isinstance(off, list):
+                    off = off[0] if off else {}
+                if isinstance(off, dict) and off.get("price"):
+                    info["price"] = off.get("price")
+    info["title"] = info.get("title") or re.sub(r"\s*\|\s*Шафа\s*$", "", meta("og:title") or "") or None
+    info["brand"] = info.get("brand") or meta("og:brand")
+    blurb = (meta("description") or "") + " " + (meta("og:description") or "")
+    if not info.get("price"):
+        m = re.search(r"Ціна:\s*([\d\s]+)\s*грн|за\s+([\d\s]+)\s*грн", blurb)
+        if m:
+            info["price"] = re.sub(r"\s", "", m.group(1) or m.group(2))
+    m = re.search(r"Розмір(?:и)?:\s*([^✓,.]+?)(?:\s*✓|,|\.\s|$)", blurb)
+    if m:
+        info["size"] = m.group(1).strip()
+    info["desc"] = re.sub(r"\s+", " ", desc).strip()
+    if not info.get("title"):
+        return None
+    return {k: v for k, v in info.items() if v not in (None, "")}
+
+
+def _unhtml(t):
+    import html as _h
+    return _h.unescape(t or "").strip()
+
+
+SHAFA_PENDING = {}  # останнє посилання Shafa: дані чекають на ваш альбом фото
+
+
+def shafa_job(url):
+    """Посилання Shafa у чат (окремим повідомленням) → назва/ціна/розмір/опис → чекаємо ВАШІ фото цієї речі."""
+    say("Дивлюся оголошення Shafa…")
+    info = shafa_fetch(url)
+    if not info:
+        say("Не вдалося відкрити це оголошення Shafa. Перевірте посилання або спробуйте пізніше.")
+        return
+    SHAFA_PENDING.clear()
+    SHAFA_PENDING.update(info=info, ts=time.time())
+    line = info["title"] + (f" — {info['price']} грн" if info.get("price") else "") + \
+        (f", розмір {info['size']}" if info.get("size") else "")
+    say(f"Shafa: {line}\n\nТепер надішліть СВОЇ фото цієї речі (альбом: першим — річ цілком, останнім — бирка). "
+        "Назву, ціну й опис продавця я підставлю як підказку для тексту Vinted.\n"
+        "Фото з Shafa не беру: їхні правила забороняють копіювати фото, а Vinted знімає оголошення з чужими фото.")
+
+
+def shafa_for(caption):
+    """Дані Shafa для нового альбому: посилання в підписі або надіслане перед цим (до SHAFA_WAIT_SEC)."""
+    m = SHAFA_LINK.search(caption or "")
+    if m:
+        return shafa_fetch(m.group(0))
+    if SHAFA_PENDING and time.time() - SHAFA_PENDING["ts"] < SHAFA_WAIT_SEC:
+        info = SHAFA_PENDING["info"]
+        SHAFA_PENDING.clear()
+        return info
+    return None
+
+
 def olx_job(url):
     """Посилання OLX у чат → фото з оголошення, тексти, картка (як для своїх фото).
     Фон не міняється (на фото продавців часто килимки й інші предмети — rembg приймає їх за річ);
@@ -572,7 +661,7 @@ def expire():
 
 def handle_group(group):
     caption = " ".join(c for c in group["captions"] if c).strip()
-    olx = group.get("olx_info") or olx_item(caption)
+    olx = group.get("olx_info") or olx_item(caption) or shafa_for(caption)
     did = new_id()
     folder = PHOTO_DIR / did
     folder.mkdir(parents=True)
@@ -636,7 +725,8 @@ def handle_group(group):
         olx = {k: v for k, v in olx.items() if k != "desc"}
     item = {"id": did, "created": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
             "caption": caption, "olx": olx, "photos": photos, "text": text, "status": "new",
-            "size": (size_from(caption) if not group.get("olx_info") else None) or norm_size((text or {}).get("size")),
+            "size": (size_from(caption) if not group.get("olx_info") else None) or norm_size((text or {}).get("size"))
+                    or (norm_size(olx.get("size")) if olx and olx.get("src") == "shafa" else None),
             "gender": gender_from((text or {}).get("gender")), "price": None}
     with DB_LOCK:
         db = load_db()
@@ -849,6 +939,8 @@ HELP = ("Надішліть альбом фото однієї речі: пер�
         "Підпис не обов'язковий (можна ID/посилання OLX або розмір). Бирки й деталі я знаходжу сам і не обробляю.\n"
         "Під результатом — кнопки: розмір, стать, ціна, «В чернетку». Черновик на Vinted заповнює кнопка "
         "«Із черги» на сторінці vinted.it «Продати» (розширення Chrome).\n\n"
+        "Посилання Shafa (з сайту або «Поділитися» в додатку Shafa): надішліть його, потім свої фото речі — "
+        "назву, ціну й опис з Shafa я підставлю в текст.\n\n"
         "/collect — як запустити збір OLX\n"
         "/queue — кнопка «📋 Трекер» під полем вводу (з неї «Надіслати чергу» передає чергу мені)\n"
         "/list — останні речі\n/del <id> — видалити фото речі з GitHub\n"
@@ -1156,6 +1248,8 @@ def worker():
                 unbg(g["unbg"])
             elif "olx" in g:
                 olx_job(g["olx"])
+            elif "shafa" in g:
+                shafa_job(g["shafa"])
             else:
                 handle_group(g)
         except Exception as e:
@@ -1269,6 +1363,8 @@ def main():
                     order.remove("solo")
             elif msg.get("text") and not msg["text"].startswith("/") and on_await_text(msg["text"]):
                 pass
+            elif msg.get("text") and not order and SHAFA_LINK.search(msg["text"]) and not OLX_LINK.search(msg["text"]):
+                WORK.put({"shafa": SHAFA_LINK.search(msg["text"]).group(0)})
             elif msg.get("text") and not order and OLX_LINK.search(msg["text"]):
                 WORK.put({"olx": OLX_LINK.search(msg["text"]).group(0)})
                 if WORK.qsize() > 1:
