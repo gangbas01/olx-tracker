@@ -149,6 +149,9 @@ const tg=window.Telegram&&Telegram.WebApp; if(tg){tg.ready();tg.expand()}
    на комп'ютері (collector/photobot.py), додає нові в трекер і пише підсумок у Telegram. */
 const OLX_HOME="https://www.olx.ua/uk/";
 document.getElementById("collectbtn").onclick=()=>{
+  /* Відкрито кнопкою «📋 Трекер» у чаті бота → просимо бота відкрити OLX саме в Chrome (openLink відкриває браузер за замовчуванням). */
+  if(tg&&tg.sendData&&tg.initData&&!(tg.initDataUnsafe||{}).query_id){
+    try{tg.sendData(JSON.stringify({collect:1}));return}catch(e){}}
   if(tg&&tg.openLink)tg.openLink(OLX_HOME);else window.open(OLX_HOME,"_blank");
   toast("Відкрив OLX. Натисніть там закладку «Збір OLX» — через 3–10 хв бот напише підсумок")};
 const CATS=[

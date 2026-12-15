@@ -962,10 +962,56 @@ def send_keyboard():
         pass
 
 
+def find_chrome():
+    """Шлях до chrome.exe: стандартні папки, потім реєстр Windows, потім PATH."""
+    import os, shutil
+    for var in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        base = os.environ.get(var)
+        if base:
+            p = pathlib.Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe"
+            if p.is_file():
+                return str(p)
+    try:
+        import winreg
+        for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                with winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe") as k:
+                    p = winreg.QueryValue(k, None)
+                    if p and pathlib.Path(p).is_file():
+                        return p
+            except OSError:
+                pass
+    except ImportError:
+        pass
+    return shutil.which("chrome") or shutil.which("google-chrome")
+
+
+def open_in_chrome(url):
+    """Відкриває url саме в Chrome; якщо Chrome не знайдено — у браузері за замовчуванням (з попередженням)."""
+    import subprocess, webbrowser
+    exe = find_chrome()
+    if exe:
+        try:
+            subprocess.Popen([exe, url])
+            return True
+        except OSError as e:
+            log("chrome: не вдалося запустити", e)
+    log("chrome: не знайдено, відкриваю у браузері за замовчуванням")
+    webbrowser.open(url)
+    return False
+
+
 def on_web_app_data(data):
     import olx_queue
     try:
         d = json.loads(data)
+        if d.get("collect"):  # кнопка «🔄 Збір OLX» у трекері
+            if open_in_chrome("https://www.olx.ua/uk/"):
+                say("Відкрив www.olx.ua у Chrome. Натисніть там закладку «Збір OLX» — через 3–10 хв напишу підсумок.")
+            else:
+                say("Не знайшов Chrome, відкрив OLX у браузері за замовчуванням. Збір працює лише в Chrome: "
+                    "відкрийте www.olx.ua у Chrome вручну.")
+            return
         if d.get("rebg"):  # кнопка «🖼 Замінити фон» у трекері
             WORK.put({"rebg": str(d["rebg"])})
             say("Міняю фон на першому фото, це до хвилини…")
