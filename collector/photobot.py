@@ -1001,16 +1001,20 @@ def open_in_chrome(url):
     return False
 
 
+def collect_in_chrome():
+    if open_in_chrome("https://www.olx.ua/uk/"):
+        say("Відкрив www.olx.ua у Chrome. Натисніть там закладку «Збір OLX» — через 3–10 хв напишу підсумок.")
+    else:
+        say("Не знайшов Chrome, відкрив OLX у браузері за замовчуванням. Збір працює лише в Chrome: "
+            "відкрийте www.olx.ua у Chrome вручну.")
+
+
 def on_web_app_data(data):
     import olx_queue
     try:
         d = json.loads(data)
         if d.get("collect"):  # кнопка «🔄 Збір OLX» у трекері
-            if open_in_chrome("https://www.olx.ua/uk/"):
-                say("Відкрив www.olx.ua у Chrome. Натисніть там закладку «Збір OLX» — через 3–10 хв напишу підсумок.")
-            else:
-                say("Не знайшов Chrome, відкрив OLX у браузері за замовчуванням. Збір працює лише в Chrome: "
-                    "відкрийте www.olx.ua у Chrome вручну.")
+            collect_in_chrome()
             return
         if d.get("rebg"):  # кнопка «🖼 Замінити фон» у трекері
             WORK.put({"rebg": str(d["rebg"])})
@@ -1233,7 +1237,7 @@ def main():
     sys.path.insert(0, str(ROOT / "collector"))
     import olx_queue
     try:
-        olx_queue.serve(lambda r: flush_sent(r))
+        olx_queue.serve(lambda r: flush_sent(r), on_collect=collect_in_chrome)
         log("черга: розширення може брати її з http://127.0.0.1:%d" % olx_queue.PORT)
     except OSError as e:
         log("черга: порт зайнятий —", e)
