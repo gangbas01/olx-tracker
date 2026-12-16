@@ -15,6 +15,11 @@
   * Фото бирки, складу, дефектів — з підписом «бирка» / «склад» / «дефект» / «оригінал»:
     такі фото НЕ обробляються (ні ШІ, ні світло), ідуть як є.
   * Фото, що прийшли з паузою до GROUP_SEC секунд, — одна річ.
+  * Вага для вкладки «Гроші»: ОДНЕ фото речі (краще на вагах) з підписом /vaga (або «вага», «вес»),
+    або спершу /vaga, потім фото. Бот читає вагу з табло (без ваг — оцінює), рахує доставку
+    Вінниця → Європа = (вага + 150 г) × 11,5 €/кг і кладе запис у money.json гілки photo-drafts;
+    у трекері він з'являється у вкладці «Гроші» в блоці «З бота». Підпис може містити ціну («1500 грн»),
+    вагу вручну («850 г» — тоді Gemini не потрібен), ID/посилання OLX або назву.
 
 Обробка фото — БЕЗ генеративного ШІ (Vinted масово знімає оголошення з ШІ-фото):
   баланс білого, експозиція, контраст, різкість (Pillow); якщо встановлено rembg —
@@ -38,6 +43,8 @@
   PHOTO_KEEP_DAYS     скільки днів тримати фото, за замовчуванням 21
   PHOTO_BG            0 — не міняти фон у безкоштовному режимі навіть якщо є rembg
   PHOTO_BG_AUTO       1 — автоматично міняти фон на першому фото нових речей (за замовчуванням вимкнено)
+  EUR_PER_KG          тариф доставки Вінниця → Європа, €/кг (за замовчуванням 11.5) — лише для відповіді в чаті
+  PACK_G              запас на пакування, г (за замовчуванням 150)
 """
 import base64, datetime, io, json, os, pathlib, random, re, shutil, string, subprocess, sys, time
 import queue, threading, urllib.error, urllib.parse, urllib.request
@@ -77,6 +84,12 @@ MAX_AI_PHOTOS = 8  # скільки фото бачить Gemini
 GROUP_SEC = 12      # фото з паузою менше — одна річ
 MAX_SIDE = 1600     # довша сторона оригіналу, px
 MAX_PHOTOS = 20     # на одну річ
+EUR_PER_KG = float(os.environ.get("EUR_PER_KG", "11.5"))
+PACK_G = int(os.environ.get("PACK_G", "150"))
+MONEY_URL = "https://gangbas01.github.io/olx-tracker/?tab=money"
+# /vaga (латиницею — так вимагає Telegram для команд), а в підписі можна й «вага» / «вес»
+WEIGHT_CMD = re.compile(r"^\s*(?:/vaga|/ves|/weight|вага|вес)(?:@\w+)?\b", re.I)
+WEIGHT_WAIT_SEC = 10 * 60
 
 # Тексти для Vinted: правила з VINTED_RELIST.md (крок 4) і з опису в трекері.
 TEXT_PROMPT = """Sei l'assistente di un venditore di abbigliamento di seconda mano su Vinted Italia.
@@ -657,6 +670,109 @@ def expire():
     log("видалено старі:", old, "залишки:", orphans)
 
 
+# ---------- Вага для вкладки «Гроші» ----------
+
+WEIGHT_PROMPT = ("Sulla foto c'è un capo di abbigliamento o un accessorio, forse appoggiato su una bilancia. "
+    "Se si vede il display di una bilancia, leggi il numero mostrato e convertilo in grammi (se è in kg moltiplica per 1000). "
+    "Se la bilancia non c'è, stima il peso del capo in grammi in base a tipo, taglia e materiale. "
+    'Rispondi solo con JSON: {"grams": numero intero, "source": "scale" oppure "estimate", '
+    '"item": "nome breve del capo in ucraino, con la marca se visibile"}')
+
+
+def parse_weight_caption(cap):
+    """Підпис до фото ваги → (грами вручну або None, ціна ₴ або None, OLX-дані або None, назва)."""
+    t = WEIGHT_CMD.sub("", cap or "").strip()
+    grams = price = None
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(кг|kg)\b", t, re.I)
+    if m:
+        grams = round(float(m.group(1).replace(",", ".")) * 1000)
+        t = t.replace(m.group(0), " ")
+    else:
+        m = re.search(r"(\d{2,5})\s*(г|гр|g)\b", t, re.I)
+        if m:
+            grams = int(m.group(1))
+            t = t.replace(m.group(0), " ")
+    m = re.search(r"(\d[\d\s]{0,6})\s*(грн|₴|uah)", t, re.I)
+    if m:
+        price = int(re.sub(r"\s", "", m.group(1)))
+        t = t.replace(m.group(0), " ")
+    olx = None
+    m = OLX_LINK.search(t) or OLX_RE.search(t)
+    if m:
+        olx = olx_item(m.group(0)) or None
+        t = t.replace(m.group(0), " ")
+    return grams, price, olx, re.sub(r"\s+", " ", t).strip(" ,;—-")
+
+
+@locked
+def money_add(rec):
+    path = PHOTO_DIR / "money.json"
+    try:
+        db = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        db = {"items": []}
+    items = [rec] + db.get("items", [])
+    for old in items[100:]:  # старі записи — разом із фото
+        if old.get("ph"):
+            (PHOTO_DIR / old["ph"]).unlink(missing_ok=True)
+    db["items"] = items[:100]
+    db["updated"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    path.write_text(json.dumps(db, ensure_ascii=False, indent=1), encoding="utf-8")
+    publish("photo-drafts", prune=len(items) > 100)
+
+
+def weight_job(fid, cap):
+    """Фото речі (на вагах) → вага → запис у money.json для вкладки «Гроші»."""
+    grams, price, olx, title = parse_weight_caption(cap)
+    src, item, im = "hand", "", None
+    if fid:
+        data = download(fid)
+        if not data:
+            say("Не вдалося завантажити фото, надішліть ще раз.")
+            return
+        im = load(data)
+        im.thumbnail((1280, 1280))
+    if not grams:
+        if not GEMINI_KEY:
+            say("Щоб читати вагу з фото, потрібен GEMINI_API_KEY у ~/.olx-env. "
+                "Або напишіть вагу в підписі: /vaga 850 г")
+            return
+        raw = gem_call([{"text": WEIGHT_PROMPT},
+                        {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpeg(im, 85)).decode()}}])
+        try:
+            m = re.search(r"\{.*\}", raw, re.S)
+            o = json.loads(m.group(0) if m else raw)
+            grams = int(round(float(o.get("grams") or 0)))
+            src = "scale" if o.get("source") == "scale" else "ai"
+            item = str(o.get("item") or "")[:80]
+        except Exception:
+            m = re.search(r"\d{2,5}", raw)
+            grams, src = (int(m.group(0)), "ai") if m else (0, "ai")
+        if not grams:
+            say("Не зміг визначити вагу з фото. Напишіть її в підписі: /vaga 850 г")
+            return
+    olx = olx or {}
+    name = title or olx.get("title") or item or "Річ без назви"
+    price = price or (int(float(olx["price"])) if str(olx.get("price") or "").replace(".", "").isdigit() else None)
+    rec = {"id": "w" + datetime.datetime.now().strftime("%y%m%d%H%M%S"), "ts": int(time.time() * 1000),
+           "t": name[:80], "g": grams, "src": src, "b": price, "oid": olx.get("id")}
+    if im is not None:  # фото для картки у вкладці «Гроші» (мініатюру трекер робить сам)
+        with DB_LOCK:
+            (PHOTO_DIR / "money").mkdir(exist_ok=True)
+            small = im.copy()
+            small.thumbnail((480, 480))
+            (PHOTO_DIR / "money" / f"{rec['id']}.jpg").write_bytes(jpeg(small, 80))
+        rec["ph"] = f"money/{rec['id']}.jpg"
+    money_add({k: v for k, v in rec.items() if v not in (None, "")})
+    ship = (grams + PACK_G) / 1000 * EUR_PER_KG
+    how = {"scale": "з ваг на фото", "ai": "оцінка за фото, перевірте", "hand": "з підпису"}[src]
+    say(f"⚖️ {name}\nВага: {grams} г ({how})\n"
+        f"Вінниця → Європа: ({grams} + {PACK_G} г) × {EUR_PER_KG:g} €/кг = {ship:.2f} €"
+        + (f"\nКупівля: {price} ₴" if price else "")
+        + "\n\nЗапис чекає у вкладці «Гроші» → «З бота». Там допишіть Нову пошту й ціну.",
+        reply_markup={"inline_keyboard": [[{"text": "Відкрити «Гроші»", "web_app": {"url": MONEY_URL}}]]})
+
+
 # ---------- Річ: група фото ----------
 
 def handle_group(group):
@@ -941,6 +1057,8 @@ HELP = ("Надішліть альбом фото однієї речі: пер�
         "«Із черги» на сторінці vinted.it «Продати» (розширення Chrome).\n\n"
         "Посилання Shafa (з сайту або «Поділитися» в додатку Shafa): надішліть його, потім свої фото речі — "
         "назву, ціну й опис з Shafa я підставлю в текст.\n\n"
+        "/vaga — вага речі для вкладки «Гроші»: ОДНЕ фото речі на вагах з підписом /vaga "
+        "(можна додати ціну «1500 грн» або вагу «850 г»)\n"
         "/collect — як запустити збір OLX\n"
         "/queue — кнопка «📋 Трекер» під полем вводу (з неї «Надіслати чергу» передає чергу мені)\n"
         "/list — останні речі\n/del <id> — видалити фото речі з GitHub\n"
@@ -1250,12 +1368,16 @@ def worker():
                 olx_job(g["olx"])
             elif "shafa" in g:
                 shafa_job(g["shafa"])
+            elif "weight" in g:
+                weight_job(g["weight"], g.get("cap") or "")
             else:
                 handle_group(g)
         except Exception as e:
             log("помилка:", e)
             if "rebg" in g or "unbg" in g:
                 say(f"Не вдалося змінити фон: {e}")
+            elif "weight" in g:
+                say(f"Не вдалося визначити вагу: {e}\nНадішліть фото ще раз або напишіть вагу: /vaga 850 г")
             else:
                 say(f"Помилка обробки: {e}\nНадішліть цей альбом ще раз.")
                 try:
@@ -1274,6 +1396,7 @@ def main():
         {"command": "collect", "description": "Як запустити збір OLX"},
         {"command": "queue", "description": "Кнопка «📋 Трекер» для черги продавцям"},
         {"command": "list", "description": "Останні речі з фото"},
+        {"command": "vaga", "description": "Вага речі з фото → вкладка «Гроші»"},
         {"command": "fon", "description": "Свій фон для фото речей"},
         {"command": "help", "description": "Як користуватися"}]})
     log("бот запущено;", "тексти Gemini: " + ", ".join(GEM_MODELS) if GEMINI_KEY else "без ключа Gemini — лише фото")
@@ -1290,6 +1413,7 @@ def main():
     # Альбоми, що ще збираються: ключ — media_group_id альбому Telegram (кожен альбом — окрема річ).
     # Фото без альбому, надіслані підряд з паузою < GROUP_SEC, — одна річ.
     offset, last_expire, groups, order = None, 0, {}, []
+    weight_wait = 0  # після /vaga без фото наступне фото — для ваги
     while True:
         if time.time() - last_expire > 6 * 3600:
             try:
@@ -1336,6 +1460,19 @@ def main():
                 continue
             fid = photo_of(msg)
             cap = msg.get("caption") or ""
+            if fid and not msg.get("media_group_id") and (WEIGHT_CMD.match(cap) or
+                                                          (time.time() - weight_wait < WEIGHT_WAIT_SEC and not KEEP_RE.search(cap))):
+                weight_wait = 0
+                WORK.put({"weight": fid, "cap": cap})
+                continue
+            if msg.get("text") and WEIGHT_CMD.match(msg["text"]):
+                if parse_weight_caption(msg["text"])[0]:  # «/vaga 850 г …» — фото не потрібне
+                    WORK.put({"weight": None, "cap": msg["text"]})
+                    continue
+                weight_wait = time.time()
+                say("Надішліть ОДНЕ фото речі, краще на вагах, щоб було видно табло. "
+                    "Я прочитаю вагу і додам запис у вкладку «Гроші».")
+                continue
             if fid and BG_CMD.match(cap):
                 try:
                     set_bg(fid)

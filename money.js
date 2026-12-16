@@ -1,35 +1,43 @@
 /* money.js — вкладка «Гроші»: облік покупок (OLX + доставка), продажів на Vinted, чистого прибутку,
    підсумків за місяць і «вкладено / в обороті». Окремий модуль, як vinted.js; в index.html лише <script src="money.js">.
    Дані: Telegram CloudStorage через спільний store (localStorage поза Telegram).
-   Ключі: "m_idx" — JSON-масив id записів; "m_<id>" — JSON запису; "m_cfg" — налаштування (тариф €/кг, пакування, цільова маржа).
-   Поля запису: t назва; b купівля ₴; d доставка НП ₴; o інше ₴ (пакети, бирки…); w вага речі, г; ws звідки вага
-   (scale — з ваг на фото, ai — оцінка Gemini, hand — вручну); pk запас на пакування, г; k тариф доставки в Італію, €/кг;
-   s доставка в Італію, € (лише для старих записів без ваги); p продаж €; f комісії €; r курс € за 1 ₴ на день покупки;
-   rd дата курсу; st bought/sold; bd/sd дати купівлі/продажу.
-   Курс ₴→€ — офіційний курс НБУ на сьогодні (кешується на день), фіксується в записі при першому збереженні,
-   щоб старі записи не «пливли». Фото не зберігається: з нього лише читається вага. */
+   Ключі: "m_idx" — JSON-масив id записів; "m_<id>" — JSON запису; "mp_<id>" — мініатюра фото (data:URL до ~3,5 КБ,
+   бо CloudStorage приймає до 4096 символів); "m_cfg" — налаштування; "m_skip" — прибрані записи бота.
+   Поля запису: t назва; b купівля ₴; d Нова пошта Овруч → Вінниця ₴; o інше ₴; w вага речі, г; ws звідки вага
+   (scale — з ваг на фото, ai — оцінка Gemini, hand — вручну); pk запас на пакування, г; k тариф Вінниця → Європа, €/кг;
+   s доставка до Європи вручну, € (якщо ваги немає); p продаж €; f комісії €; r курс € за 1 ₴ на день внесення;
+   rd дата курсу; img посилання на фото (з трекера); oid ID OLX; bid ID запису бота; st bought/sold; bd/sd дати.
+   Курс ₴→€ — офіційний курс НБУ на сьогодні (кеш на день), фіксується в записі при першому збереженні. */
 (function(){
   const $=id=>document.getElementById(id);
   const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+  const btn=(x,cls,fn)=>{const b=el("button","btn "+(cls||""),x);b.type="button";if(fn)b.onclick=fn;return b};
   const fmt=(n,d)=>(Math.round(n*(d?10:1))/(d?10:1)).toLocaleString("uk-UA",d?{minimumFractionDigits:1,maximumFractionDigits:1}:{});
   const eur=n=>(n<0?"−":"")+fmt(Math.abs(n),1)+" €";
+  const eur0=n=>(n<0?"−":"")+fmt(Math.abs(n))+" €";
+  const sgn=n=>(n>=0?"+":"")+eur(n);
   const pct=n=>isFinite(n)?(n<0?"−":"")+fmt(Math.abs(n*100))+"%":"—";
-  let recs=[],idx=[],loaded=false,filt="all",month=new Date().toISOString().slice(0,7),olx=null;
+  const MONTHS=["січень","лютий","березень","квітень","травень","червень","липень","серпень","вересень","жовтень","листопад","грудень"];
+  const haptic=()=>{try{tg.HapticFeedback.selectionChanged()}catch(e){}};
+  const RAW="https://raw.githubusercontent.com/gangbas01/olx-tracker/photo-drafts/";
+  let recs=[],idx=[],loaded=false,filt="open",month=new Date().toISOString().slice(0,7),olx=null,showStats=false;
+  const THUMB={};
 
-  /* налаштування: тариф Віталія €/кг, запас на пакування, цільова маржа (для підказки ціни) */
-  const CFG={k:(typeof PRICE_CFG!=="undefined"&&PRICE_CFG.eurPerKg)||11.5,pk:(typeof PRICE_CFG!=="undefined"&&PRICE_CFG.safetyG)||150,goal:30};
+  /* налаштування: тариф Віталія €/кг, запас на пакування, цільовий ROI (для підказки ціни) */
+  const PC=typeof PRICE_CFG!=="undefined"?PRICE_CFG:{};
+  const CFG={k:PC.eurPerKg||11.5,pk:PC.safetyG||150,goal:30};
   const saveCfg=()=>store.set("m_cfg",JSON.stringify(CFG));
 
   /* курс НБУ: € за 1 ₴. Кеш на день у localStorage; запасний варіант — курс з rules.js */
-  const fbRate=()=>{try{const c=PRICE_CFG;const v=c.uahPerEur?1/c.uahPerEur:c.eurPerUsd/c.uahPerUsd;return v>0?v:0.0203}catch(e){return 0.0203}};
+  const fbRate=()=>{const v=PC.uahPerEur?1/PC.uahPerEur:(PC.eurPerUsd&&PC.uahPerUsd?PC.eurPerUsd/PC.uahPerUsd:0);return v>0?v:0.0203};
   let RATE={v:fbRate(),d:"",src:"rules"};
   try{const c=JSON.parse(localStorage.getItem("m_rate")||"null");if(c&&c.v>0)RATE=c}catch(e){}
   const today=()=>new Date().toISOString().slice(0,10);
   async function loadRate(){
     if(RATE.src==="nbu"&&RATE.d===today())return;
     try{
-      const r=await fetch("https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange?valcode=EUR&json");
-      const j=await r.json();const uah=j&&j[0]&&+j[0].rate;
+      const j=await (await fetch("https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange?valcode=EUR&json")).json();
+      const uah=j&&j[0]&&+j[0].rate;
       if(uah>0){RATE={v:1/uah,d:today(),src:"nbu",date:j[0].exchangedate||""};try{localStorage.setItem("m_rate",JSON.stringify(RATE))}catch(e){}}
     }catch(e){}
     render();
@@ -43,7 +51,7 @@
   const shipEur=r=>+r.w>0?((+r.w+pkOf(r))/1000)*kOf(r):(+r.s||0);   /* (вага + пакування) × тариф */
   const uahSum=r=>(+r.b||0)+(+r.d||0)+(+r.o||0);
   const rOf=r=>r.r||rate();
-  const costEur=r=>uahSum(r)*rOf(r)+shipEur(r);                       /* собівартість: купівля + НП + інше + доставка в Італію */
+  const costEur=r=>uahSum(r)*rOf(r)+shipEur(r);                       /* собівартість */
   const net=r=>(+r.p||0)-(+r.f||0)-costEur(r);                         /* чистий прибуток */
   const margin=r=>+r.p>0?net(r)/(+r.p):NaN;                            /* маржа: прибуток / ціна продажу */
   const roi=r=>costEur(r)>0?net(r)/costEur(r):NaN;                     /* ROI: прибуток / вкладено */
@@ -56,45 +64,75 @@
   const save=r=>{store.set("m_"+r.id,JSON.stringify(r))};
   const saveIdx=()=>store.set("m_idx",JSON.stringify(idx));
   function parse(s){try{const o=JSON.parse(s);return o&&o.id?o:null}catch(e){return null}}
+
+  /* записи з фото-бота (/vaga): money.json у гілці photo-drafts */
+  let inbox=[],skip=[];
+  async function loadInbox(){
+    const API="https://api.github.com/repos/gangbas01/olx-tracker/contents/money.json?ref=photo-drafts";
+    let d=null;
+    try{const r=await fetch(API,{headers:{Accept:"application/vnd.github.raw+json"}});if(r.ok)d=await r.json()}catch(e){}
+    if(!d)try{const r=await fetch(RAW+"money.json?"+Date.now());if(r.ok)d=await r.json()}catch(e){}
+    inbox=(d&&d.items)||[];render();
+  }
+  const pending=()=>inbox.filter(i=>!skip.includes(i.id)&&!recs.some(r=>r.bid===i.id));
   async function load(){
     loaded=true;
-    const a=await store.getAll(["m_idx","m_cfg"]);
+    const a=await store.getAll(["m_idx","m_cfg","m_skip"]);
     try{idx=JSON.parse(a.m_idx||"[]")}catch(e){idx=[]}
     try{Object.assign(CFG,JSON.parse(a.m_cfg||"{}"))}catch(e){}
-    const m=await store.getAll(idx.map(i=>"m_"+i));
+    try{skip=JSON.parse(a.m_skip||"[]")}catch(e){skip=[]}
+    const m=await store.getAll(idx.flatMap(i=>["m_"+i,"mp_"+i]));
     recs=idx.map(i=>parse(m["m_"+i])).filter(Boolean);
-    render();loadRate();
+    idx.forEach(i=>{if(m["mp_"+i])THUMB[i]=m["mp_"+i]});
+    render();loadRate();loadInbox();
   }
 
-  /* фото → вага через Gemini (той самий ключ, що й для описів). Якщо на фото ваги — читає число з табло,
-     якщо ні — оцінює вагу речі за типом і матеріалом. */
-  function shrink(file){return new Promise((res,rej)=>{
-    const img=new Image(),u=URL.createObjectURL(file);
-    img.onload=()=>{const s=Math.min(1,1280/Math.max(img.width,img.height));const c=document.createElement("canvas");
-      c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);c.getContext("2d").drawImage(img,0,0,c.width,c.height);
-      URL.revokeObjectURL(u);res(c.toDataURL("image/jpeg",0.85).split(",")[1])};
-    img.onerror=()=>{URL.revokeObjectURL(u);rej(new Error("не вдалося відкрити фото"))};img.src=u})}
-  async function weightFromPhoto(file){
+  /* фото: мініатюра для списку (квадрат, ≤3,5 КБ) і стиснена копія для Gemini */
+  function imgOf(src){return new Promise((res,rej)=>{
+    const img=new Image(),u=typeof src==="string"?src:URL.createObjectURL(src);
+    if(typeof src==="string")img.crossOrigin="anonymous";
+    img.onload=()=>{if(typeof src!=="string")URL.revokeObjectURL(u);res(img)};
+    img.onerror=()=>{if(typeof src!=="string")URL.revokeObjectURL(u);rej(new Error("не вдалося відкрити фото"))};img.src=u})}
+  function thumbOf(img){
+    const c=document.createElement("canvas"),x=c.getContext("2d"),s=Math.min(img.width,img.height);
+    for(const [side,q] of [[112,.6],[96,.5],[80,.45],[64,.4]]){
+      c.width=c.height=side;x.drawImage(img,(img.width-s)/2,(img.height-s)/2,s,s,0,0,side,side);
+      const u=c.toDataURL("image/jpeg",q);if(u.length<3600)return u}
+    return "";
+  }
+  function b64Of(img){const s=Math.min(1,1280/Math.max(img.width,img.height)),c=document.createElement("canvas");
+    c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+    return c.toDataURL("image/jpeg",0.85).split(",")[1]}
+  /* фото → вага через Gemini (той самий ключ, що й для описів). На вагах — читає табло, без ваг — оцінює. */
+  async function weightFromImg(img){
     const key=typeof gemKey==="function"?gemKey():"";
-    if(!key)throw new Error("немає ключа Gemini (вкладка фільтрів)");
-    const b64=await shrink(file);
+    if(!key)throw new Error("немає ключа Gemini (вкладка OLX → фільтри)");
     const prompt="Sulla foto c'è un capo di abbigliamento o un accessorio, forse appoggiato su una bilancia. "
       +"Se si vede il display di una bilancia, leggi il numero mostrato e convertilo in grammi (se è in kg moltiplica per 1000). "
       +"Se la bilancia non c'è, stima il peso del capo in grammi in base a tipo, taglia e materiale. "
       +"Rispondi solo con JSON, senza altro testo: {\"grams\":numero intero,\"source\":\"scale\" oppure \"estimate\",\"item\":\"nome breve del capo in ucraino, con la marca se visibile\"}";
-    const txt=await gemCall(key,[{text:prompt},{inline_data:{mime_type:"image/jpeg",data:b64}}]);
+    const txt=await gemCall(key,[{text:prompt},{inline_data:{mime_type:"image/jpeg",data:b64Of(img)}}]);
     let o=null;try{o=JSON.parse((/\{[\s\S]*\}/.exec(txt)||[""])[0])}catch(e){}
     if(!o){const m=/(\d{2,5})/.exec(txt);if(m)o={grams:+m[1],source:"estimate"}}
     if(!o||!(+o.grams>0))throw new Error("не вдалося визначити вагу");
     return {g:Math.round(+o.grams),src:o.source==="scale"?"scale":"ai",item:String(o.item||"").slice(0,80)};
   }
+  const picker=(fn)=>{const fi=el("input");fi.type="file";fi.accept="image/*";fi.onchange=()=>{const f=fi.files&&fi.files[0];if(f)fn(f)};fi.click()};
+  const photoSrc=r=>THUMB[r.id]||r.img||"";
+  function thumbEl(r,cls,src){
+    const t=el("div","mth"+(cls?" "+cls:""));src=src||photoSrc(r);
+    if(src){const i=el("img");i.src=src;i.alt="";i.loading="lazy";i.onerror=()=>{i.remove();t.textContent="👕"};t.append(i)}
+    else t.textContent="👕";
+    return t;
+  }
 
-  /* перемикач: третя кнопка в рядку режимів (створює vinted.js; якщо його немає — свій рядок) */
+  /* перемикач: кнопка в рядку режимів (створює vinted.js; якщо його немає — свій рядок) */
   let modes=document.querySelector(".modes");
   const wrap=document.querySelector(".wrap");
   if(!modes){modes=el("div","modes");wrap.parentNode.insertBefore(modes,wrap)}
   const bM=el("button","mode","Гроші");bM.type="button";modes.append(bM);
   const mwrap=el("div","wrap");mwrap.id="money";mwrap.hidden=true;wrap.parentNode.insertBefore(mwrap,wrap.nextSibling);
+  const sheet=el("div","msheet");sheet.hidden=true;document.body.append(sheet);
   const others=[...modes.querySelectorAll("button.mode")].filter(b=>b!==bM);
   let wasQueue=null;
   function enter(){
@@ -107,181 +145,264 @@
     mwrap.hidden=false;if(!loaded)load();else render();
   }
   bM.onclick=enter;
+  /* відкрити одразу «Гроші»: ?tab=money (кнопка в чаті бота) або t.me/<бот>?startapp=money */
+  const sp=(typeof tg!=="undefined"&&tg&&tg.initDataUnsafe&&tg.initDataUnsafe.start_param)||"";
+  if(new URLSearchParams(location.search).get("tab")==="money"||sp==="money")setTimeout(enter,0);
   others.forEach((b,i)=>b.addEventListener("click",()=>{
     if(mwrap.hidden)return;
-    mwrap.hidden=true;bM.classList.remove("on");
+    mwrap.hidden=true;bM.classList.remove("on");closeSheet();
     const oq=$("queue");
     /* vinted.js (mode) сам показує/ховає свої блоки; нам лишається повернути чергу OLX */
     if(oq){if(i===0)oq.hidden=wasQueue;else oq.dataset.was=String(wasQueue)}
   }));
 
-  /* форма */
-  const field=(lab,key,r,ph,type,upd)=>{const l=el("label",null,lab),i=el("input");i.type=type||"number";if(!type)i.inputMode="decimal";i.step="any";
-    i.placeholder=ph||"";i.value=r[key]!=null&&r[key]!==""?r[key]:"";
-    i.oninput=()=>{r[key]=type==="text"?i.value:(i.value===""?"":+i.value);if(upd)upd()};l.append(i);l._i=i;return l};
-  function form(r,isNew){
-    const d=el("div","mform");
-    const calc=el("div","mcalc wide");
-    const upd=()=>{
-      const rr=rOf(r),c=costEur(r),sh=shipEur(r);
-      const lines=[
-        ["Курс",(r.r?"зафіксовано ":"НБУ сьогодні ")+"1 € = "+uahPerEur(rr)+" ₴"],
-        ["Гривні (OLX + НП + інше) → €",fmt(uahSum(r))+" ₴ = "+eur(uahSum(r)*rr)],
-        ["Вінниця → Європа",+r.w>0?"("+fmt(+r.w)+" + "+fmt(pkOf(r))+" г) × "+fmt(kOf(r),1)+" €/кг = "+eur(sh):eur(sh)],
-        ["Собівартість",eur(c)+" · "+fmt(c/rr)+" ₴"],
-        ["Ціна в нуль",eur(breakEven(r))],
-        ["Ціна для +"+CFG.goal+"%",eur(goalPrice(r))]];
-      if(+r.p>0)lines.push(["Чистий прибуток",(net(r)>=0?"+":"")+eur(net(r))+" · "+fmt(net(r)/rr)+" ₴"],["Маржа / ROI",pct(margin(r))+" / "+pct(roi(r))]);
-      calc.replaceChildren(...lines.map(([a,b])=>{const x=el("div");x.append(el("span",null,a),el("b",null,b));return x}));
-    };
-    const t=field("Назва","t",r,"куртка …","text");t.classList.add("wide");
-    /* вага: фото → Gemini, або вручну */
-    const wbox=el("div","mweight wide");
-    const wf=field("Вага речі, г","w",r,"г",null,()=>{r.ws="hand";wnote.textContent=wtext();upd()});
+  /* ---------- екрани поверх списку (редактор, налаштування, пошук у трекері) ---------- */
+  const backBtn=()=>{try{return tg&&tg.BackButton&&tg.isVersionAtLeast&&tg.isVersionAtLeast("6.1")?tg.BackButton:null}catch(e){return null}};
+  let backFn=null;
+  function closeSheet(){sheet.hidden=true;sheet.replaceChildren();document.body.classList.remove("msheet-on");
+    const bb=backBtn();if(bb){bb.hide();if(backFn)bb.offClick(backFn)}backFn=null}
+  function openScreen(title,onBack){
+    closeSheet();sheet.hidden=false;document.body.classList.add("msheet-on");sheet.scrollTop=0;
+    const bb=backBtn();if(bb){backFn=onBack;bb.onClick(onBack);bb.show()}
+    const head=el("div","mhead");head.append(btn("✕","g mx",onBack),el("div","mtitle",title));sheet.append(head);
+  }
+  const blank=o=>Object.assign({id:"x"+Date.now().toString(36),t:"",b:"",d:PC.npUah||"",o:"",w:"",ws:"",s:"",p:"",f:0,st:"bought",bd:Date.now(),sd:0},o||{});
+
+  /* редактор речі */
+  function openSheet(r,opts){
+    opts=opts||{};
+    const isNew=!recs.includes(r),orig=JSON.stringify(r);
+    let newThumb=null;
+    function cancel(){if(!isNew){for(const k of Object.keys(r))delete r[k];Object.assign(r,JSON.parse(orig))}closeSheet();render()}
+    openScreen(isNew?"Нова річ":"Річ",cancel);
+
+    /* фото + назва + вага */
+    const top=el("div","mtopbox");
+    let ph=thumbEl(r,"big");
+    const info=el("div","minfo");
+    const name=el("input");name.placeholder="Назва (бренд, річ)";name.value=r.t||"";name.oninput=()=>{r.t=name.value};
+    const wrow=el("div","mwrow");
+    const w=el("input");w.type="number";w.inputMode="numeric";w.placeholder="вага";w.value=+r.w>0?r.w:"";
     const wnote=el("div","tags");
-    const wtext=()=>!(+r.w>0)?"Без ваги — доставку можна вписати вручну нижче":
-      (r.ws==="scale"?"Вага з ваг на фото":r.ws==="ai"?"Оцінка за фото, перевірте":"Вага вручну")+" · + "+fmt(pkOf(r))+" г на пакування";
+    const wtext=()=>!(+r.w>0)?"Вага не вказана":(r.ws==="scale"?"✓ з ваг на фото":r.ws==="ai"?"≈ оцінка за фото, перевірте":"вписано вручну")+" · +"+fmt(pkOf(r))+" г пакування";
+    w.oninput=()=>{r.w=w.value===""?"":+w.value;r.ws="hand";wnote.textContent=wtext();upd()};
+    wrow.append(w,el("span","munit","г"));
     wnote.textContent=wtext();
-    const fi=el("input");fi.type="file";fi.accept="image/*";fi.hidden=true;
-    const pb=el("button","btn g","📷 Вага з фото");pb.type="button";pb.onclick=()=>fi.click();
-    fi.onchange=async()=>{const f=fi.files&&fi.files[0];if(!f)return;fi.value="";
+    info.append(name,wrow,wnote);
+    top.append(ph,info);sheet.append(top);
+    const setPh=src=>{const t2=thumbEl(r,"big",src);t2.onclick=()=>picker(usePhoto);ph.replaceWith(t2);ph=t2};
+    const pb=btn("📷 "+(photoSrc(r)?"Інше фото / вага з фото":"Фото і вага з фото"),"g mwide");
+    async function usePhoto(f){
       pb.disabled=true;pb.textContent="Читаю фото…";
-      try{const o=await weightFromPhoto(f);r.w=o.g;r.ws=o.src;wf._i.value=o.g;
-        if(!String(r.t||"").trim()&&o.item){r.t=o.item;t._i.value=o.item}
+      try{const img=await imgOf(f);newThumb=thumbOf(img);if(newThumb)setPh(newThumb);
+        const o=await weightFromImg(img);r.w=o.g;r.ws=o.src;w.value=o.g;
+        if(!String(r.t||"").trim()&&o.item){r.t=o.item;name.value=o.item}
         wnote.textContent=wtext();upd()}
       catch(e){wnote.textContent="Не вийшло: "+e.message+". Впишіть вагу вручну."}
-      finally{pb.disabled=false;pb.textContent="📷 Вага з фото"}};
-    wbox.append(wf,el("div","act"),wnote,fi);wbox.children[1].append(pb);
-    d.append(t,wbox,
-      field("Купівля на OLX, ₴","b",r,"₴",null,upd),field("Нова пошта Овруч → Вінниця, ₴","d",r,"₴",null,upd),
-      field("Інше (пакети, бирки…), ₴","o",r,"₴",null,upd),field("Тариф Вінниця → Європа, €/кг","k",r,String(CFG.k),null,upd));
-    if(!(+r.w>0))d.append(field("Вінниця → Європа вручну, € (якщо без ваги)","s",r,"€",null,upd));
-    d.append(field("Ціна продажу на Vinted, €","p",r,"€",null,upd),field("Комісії / оплата, €","f",r,"€ (0 — якщо немає)",null,upd),calc);
+      finally{pb.disabled=false;pb.textContent="📷 Інше фото / вага з фото"}}
+    pb.onclick=()=>picker(usePhoto);ph.onclick=()=>picker(usePhoto);
+    sheet.append(pb);
+
+    /* поля: секції */
+    const num=(lab,key,unit,phd)=>{const l=el("label","mf"),i=el("input");i.type="number";i.inputMode="decimal";i.step="any";i.placeholder=phd||"0";
+      i.value=r[key]!=null&&r[key]!==""?r[key]:"";i.oninput=()=>{r[key]=i.value===""?"":+i.value;upd()};
+      const box=el("div","min");box.append(i,el("span","munit",unit));l.append(el("span",null,lab),box);return l};
+    const sec=(title,...kids)=>{const s=el("div","msec");s.append(el("div","msect",title),...kids);sheet.append(s);return s};
+    sec("Витрати в гривнях",num("Купівля на OLX","b","₴"),num("Нова пошта Овруч → Вінниця","d","₴"),num("Інше (пакети, бирки…)","o","₴"));
+    const ship=el("div","mship");
+    const shipSec=sec("Вінниця → Європа",ship);
+    const manual=num("Доставка вручну (якщо без ваги)","s","€");
+    const more=el("details","mmore");more.append(el("summary",null,"Змінити тариф"),num("Тариф","k","€/кг",String(CFG.k)));
+    shipSec.append(manual,more);
+    const soldSec=sec("Продаж на Vinted",num("Ціна продажу","p","€"),num("Комісії / оплата","f","€"));
+    /* підсумок */
+    const res=el("div","mres2");sheet.append(res);
+    function upd(){
+      const rr=rOf(r),c=costEur(r),sh=shipEur(r);
+      ship.textContent=+r.w>0?"("+fmt(+r.w)+" + "+fmt(pkOf(r))+" г) × "+fmt(kOf(r),1)+" €/кг = "+eur(sh):"Вкажіть вагу вгорі або впишіть суму вручну";
+      manual.hidden=+r.w>0;
+      const L=[["Гривні → €",fmt(uahSum(r))+" ₴ = "+eur(uahSum(r)*rr)],["До Європи",eur(sh)],["Собівартість",eur(c)],
+        ["Продати не дешевше",eur(breakEven(r))],["Ціна для +"+CFG.goal+"%",eur(goalPrice(r))]];
+      const rows=L.map(([a,b])=>{const x=el("div");x.append(el("span",null,a),el("b",null,b));return x});
+      const big=el("div","mbig");
+      if(+r.p>0){big.classList.add(net(r)>=0?"ok":"bad");big.append(el("span",null,"Чистий прибуток"),el("b",null,sgn(net(r))),el("small",null,"маржа "+pct(margin(r))+" · ROI "+pct(roi(r))+" · "+fmt(net(r)/rr)+" ₴"))}
+      else big.append(el("span",null,"Собівартість"),el("b",null,eur(c)),el("small",null,"≈ "+fmt(c/rr)+" ₴ · 1 € = "+uahPerEur(rr)+" ₴"+(r.r?" (курс зафіксовано)":" (НБУ сьогодні)")));
+      res.replaceChildren(big,...rows);
+    }
     upd();
-    const row=el("div","act wide");
-    const btn=(x,cls,fn)=>{const b=el("button","btn "+cls,x);b.type="button";b.onclick=fn;row.append(b)};
-    btn("Зберегти","",()=>{
-      if(!String(r.t||"").trim()){r.t="Річ без назви"}
+    /* нижня панель */
+    const bar=el("div","mbar2");
+    bar.append(btn("Зберегти","",()=>{
+      if(!String(r.t||"").trim())r.t="Річ без назви";
       if(!r.r){r.r=rate();r.rd=RATE.date||RATE.d||today()}   /* курс фіксуємо один раз — на день внесення */
-      if(+r.w>0){if(r.k==null||r.k==="")r.k=CFG.k;if(r.pk==null)r.pk=CFG.pk}
-      if(+r.p>0&&!sold(r)){r.st="sold";r.sd=r.sd||Date.now()}  /* вписали ціну продажу — річ продана */
+      if(+r.w>0){if(r.k==null||r.k==="")r.k=CFG.k;if(r.pk==null||r.pk==="")r.pk=CFG.pk}
+      if(+r.p>0&&!sold(r)){r.st="sold";r.sd=r.sd||Date.now()}
+      if(!(+r.p>0)&&sold(r)){r.st="bought";r.sd=0}
       if(isNew){idx.push(r.id);saveIdx();recs.push(r)}
-      save(r);editing=null;render()});
-    btn("Скасувати","g",()=>{editing=null;load()});
-    if(!isNew)btn("Видалити","d",()=>{if(!confirm("Видалити запис?"))return;
-      idx=idx.filter(i=>i!==r.id);recs=recs.filter(x=>x!==r);saveIdx();store.set("m_"+r.id,"");editing=null;render()});
-    d.append(row);return d;
+      if(newThumb){THUMB[r.id]=newThumb;store.set("mp_"+r.id,newThumb)}
+      save(r);haptic();closeSheet();render()}));
+    if(!isNew)bar.append(btn("🗑","d mdel",()=>{if(!confirm("Видалити «"+(r.t||"річ")+"»?"))return;
+      idx=idx.filter(i=>i!==r.id);recs=recs.filter(x=>x!==r);saveIdx();store.set("m_"+r.id,"");store.set("mp_"+r.id,"");delete THUMB[r.id];closeSheet();render()}));
+    sheet.append(bar);
+    if(opts.focusSale)setTimeout(()=>{soldSec.scrollIntoView({block:"center"});soldSec.querySelector("input").focus()},50);
+    if(opts.photo)usePhoto(opts.photo);
+    if(opts.photoUrl)imgOf(opts.photoUrl).then(img=>{newThumb=thumbOf(img);if(newThumb)setPh(newThumb)}).catch(()=>{});
   }
-  let editing=null,showCfg=false;
-  const blank=o=>Object.assign({id:"x"+Date.now().toString(36),t:"",b:"",d:(typeof PRICE_CFG!=="undefined"&&PRICE_CFG.npUah)||"",o:"",w:"",ws:"",s:"",p:"",f:0,st:"bought",bd:Date.now(),sd:0},o||{});
 
   /* налаштування */
-  function cfgForm(){
-    const d=el("div","mform");
-    const f=(lab,key)=>{const l=el("label",null,lab),i=el("input");i.type="number";i.inputMode="decimal";i.step="any";i.value=CFG[key];
-      i.oninput=()=>{if(i.value!==""&&+i.value>=0)CFG[key]=+i.value};l.append(i);return l};
-    d.append(f("Тариф Віталія Вінниця → Європа, €/кг","k"),f("Запас на пакування, г","pk"),f("Цільовий ROI, %","goal"));
-    const n=el("div","tags wide","Тариф і пакування записуються в кожну річ при збереженні, тож зміна не чіпає старі записи.");
-    const row=el("div","act wide"),s=el("button","btn","Зберегти");s.type="button";s.onclick=()=>{saveCfg();showCfg=false;render()};row.append(s);
-    d.append(n,row);return d;
+  function cfgSheet(){
+    openScreen("Налаштування",closeSheet);
+    const f=(lab,key,unit)=>{const l=el("label","mf"),i=el("input");i.type="number";i.inputMode="decimal";i.step="any";i.value=CFG[key];
+      i.oninput=()=>{if(i.value!==""&&+i.value>=0)CFG[key]=+i.value};const box=el("div","min");box.append(i,el("span","munit",unit));l.append(el("span",null,lab),box);return l};
+    const s=el("div","msec");s.append(f("Тариф Віталія Вінниця → Європа","k","€/кг"),f("Запас на пакування","pk","г"),f("Цільовий ROI для підказки ціни","goal","%"),
+      el("div","tags","Тариф і пакування записуються в кожну річ при збереженні, тож зміна не чіпає старі записи."),
+      el("div","tags","Курс: "+(RATE.src==="nbu"?"НБУ"+(RATE.date?" на "+RATE.date:""):"з налаштувань трекера (НБУ недоступний)")+", 1 € = "+uahPerEur(rate())+" ₴"));
+    sheet.append(s);
+    const bar=el("div","mbar2");bar.append(btn("Зберегти","",()=>{saveCfg();closeSheet();render()}));sheet.append(bar);
   }
 
-  /* додати з трекера: пошук по items.json */
-  async function pickFromTracker(box){
-    if(!olx){try{olx=await (await fetch("items.json")).json()}catch(e){olx=[]}}
-    const inp=el("input");inp.placeholder="Пошук у трекері за назвою…";
-    const res=el("div","mres");
-    inp.oninput=()=>{const q=inp.value.trim().toLowerCase();res.replaceChildren();if(q.length<2)return;
-      olx.filter(i=>(i.title||"").toLowerCase().includes(q)&&!recs.some(r=>r.oid===i.id)).slice(0,8).forEach(i=>{
-        const b=el("button","btn g",(i.title||"").slice(0,48)+" · "+(i.price||0)+" ₴");b.type="button";
-        b.onclick=()=>{let w="";try{w=+localStorage.getItem("w_"+i.id)||""}catch(e){}
-          editing=blank({oid:i.id,t:i.title||"",b:i.price||"",w,ws:w?"ai":""});render()};
-        res.append(b)})};
-    box.replaceChildren(inp,res);inp.focus();
+  /* додати з трекера: пошук по items.json (без запиту — речі зі статусом «Є» / фото) */
+  async function trackerSheet(){
+    openScreen("З трекера OLX",closeSheet);
+    const inp=el("input");inp.placeholder="Пошук за назвою…";inp.type="search";
+    const res=el("div","mlist mpad");sheet.append(inp,res);
+    if(!olx){res.append(el("div","empty","Завантаження…"));try{olx=await (await fetch("items.json")).json()}catch(e){olx=[]}res.replaceChildren()}
+    const statusOf=it=>{try{return localStorage.getItem("s_"+it.id)||""}catch(e){return""}};
+    const show=()=>{const q=inp.value.trim().toLowerCase();res.replaceChildren();
+      let l=olx.filter(i=>!recs.some(r=>r.oid===i.id));
+      l=q.length>=2?l.filter(i=>(i.title||"").toLowerCase().includes(q)):l.filter(i=>["yes","photo","bought"].includes(statusOf(i)));
+      if(!l.length){res.append(el("div","empty",q.length>=2?"Нічого не знайшов":"Почніть вводити назву"));return}
+      l.slice(0,30).forEach(i=>{const rw=btn("","mrow");rw.className="mrow";
+        const mid=el("div","mrb");mid.append(el("div","mrt",i.title||""),el("div","tags",(i.price||0)+" ₴"));
+        rw.append(thumbEl({},"",i.photo||""),mid);
+        rw.onclick=()=>{let w="";try{w=+localStorage.getItem("w_"+i.id)||""}catch(e){}
+          openSheet(blank({oid:i.id,t:i.title||"",b:i.price||"",w,ws:w?"ai":"",img:i.photo||""}))};
+        res.append(rw)})};
+    inp.oninput=show;show();
   }
 
-  function card(r){
-    const c=el("div","card mcard");c.style.setProperty("--c",sold(r)?(net(r)>=0?"var(--st-yes)":"var(--st-no)"):"var(--st-wait)");
-    const b=el("div","b");
-    b.append(el("div","t",r.t||"—"));
-    b.append(el("div","tags","Собівартість: "+eur(costEur(r))+" ("+fmt(uahSum(r))+" ₴ + до Європи "+eur(shipEur(r))+(+r.w>0?", "+fmt(+r.w)+" г":"")+")"));
-    if(sold(r)){b.append(el("div","tags","Продано: "+eur(+r.p)+(r.f?" · комісії "+eur(+r.f):"")+" · маржа "+pct(margin(r))+" · ROI "+pct(roi(r))));
-      b.append(el("div","price",(net(r)>=0?"+":"")+eur(net(r))))}
-    else{b.append(el("div","tags","В нуль: "+eur(breakEven(r))+" · для +"+CFG.goal+"%: "+eur(goalPrice(r))));b.append(el("div","price","В обороті"))}
-    const act=el("div","act"),e=el("button","btn g","Змінити");e.type="button";e.onclick=()=>{editing=r;render()};act.append(e);
-    if(!sold(r)){const s=el("button","btn y","Продано");s.type="button";s.onclick=()=>{editing=Object.assign(r,{st:"sold",sd:Date.now()});render()};act.append(s)}
-    b.append(act);c.append(b);return c;
+  /* ---------- список ---------- */
+  function row(r){
+    const b=el("button","mrow");b.type="button";b.onclick=()=>openSheet(r);
+    const mid=el("div","mrb");
+    mid.append(el("div","mrt",r.t||"—"));
+    mid.append(el("div","tags",sold(r)?"продано за "+eur0(+r.p)+" · ROI "+pct(roi(r)):(+r.w>0?fmt(+r.w)+" г · ":"")+"собів. "+eur(costEur(r))));
+    const right=el("div","mrr");
+    if(sold(r))right.append(el("b",net(r)>=0?"ok":"bad",sgn(net(r))));
+    else{right.append(el("b",null,eur0(goalPrice(r))),el("small",null,"ціна для +"+CFG.goal+"%"));
+      right.append(btn("Продано","y msold",e=>{e.stopPropagation();openSheet(r,{focusSale:true})}))}
+    b.append(thumbEl(r),mid,right);return b;
   }
 
   function render(){
     if(mwrap.hidden)return;
     mwrap.replaceChildren();
-    /* підсумки */
+    /* місяць ‹ › і налаштування */
+    const [yy,mm]=month.split("-").map(Number);
+    const shift=d=>{const x=new Date(yy,mm-1+d,1);month=x.getFullYear()+"-"+String(x.getMonth()+1).padStart(2,"0");render()};
+    const nav=el("div","mnav");
+    nav.append(btn("‹","g",()=>shift(-1)),el("div","mmon",MONTHS[mm-1]+" "+yy),btn("›","g",()=>shift(1)),btn("⚙️","g",cfgSheet));
+    mwrap.append(nav);
+    /* підсумок місяця */
     const inM=recs.filter(r=>sold(r)&&mOf(r)===month);
     const profit=inM.reduce((a,r)=>a+net(r),0),rev=inM.reduce((a,r)=>a+(+r.p||0),0),costM=inM.reduce((a,r)=>a+costEur(r),0);
     const open=recs.filter(r=>!sold(r)),inv=open.reduce((a,r)=>a+costEur(r),0);
     const all=recs.filter(sold).reduce((a,r)=>a+net(r),0);
-    const bar=el("div","msum");
-    const tile=(l,v,cls)=>{const t=el("div","mtile");t.append(el("div","tags",l),el("div","price"+(cls?" "+cls:""),v));return t};
-    const mi=el("input");mi.type="month";mi.value=month;mi.onchange=()=>{if(mi.value){month=mi.value;render()}};
-    const mlab=el("label",null,"Місяць");mlab.append(mi);
-    bar.append(mlab,
-      tile("Чистий прибуток за місяць",(profit>=0?"+":"")+eur(profit),profit>=0?"ok":"bad"),
-      tile("Виручка за місяць",eur(rev)+" · "+inM.length+" шт"),
-      tile("Маржа / ROI за місяць",pct(rev?profit/rev:NaN)+" / "+pct(costM?profit/costM:NaN)),
-      tile("В обороті (вкладено)",eur(inv)+" · "+open.length+" шт"),
-      tile("Прибуток за весь час",(all>=0?"+":"")+eur(all)));
-    mwrap.append(bar);
-    /* прибуток по місяцях (останні 6) і найкращі бренди */
-    const months=[];for(let i=5;i>=0;i--){const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-i);months.push(d.toISOString().slice(0,7))}
+    const hero=el("div","mhero");
+    hero.append(el("div","tags","Чистий прибуток за місяць"),el("div","mhv "+(profit>=0?"ok":"bad"),sgn(profit)),
+      el("div","tags","Продано "+inM.length+" шт на "+eur0(rev)+" · ROI "+pct(costM?profit/costM:NaN)));
+    const h2=el("div","mhero2");
+    const kv=(a,b)=>{const x=el("div");x.append(el("div","tags",a),el("b",null,b));return x};
+    h2.append(kv("В обороті",eur0(inv)+" · "+open.length+" шт"),kv("За весь час",sgn(all)));
+    hero.append(h2);mwrap.append(hero);
+    /* додавання */
+    const add=el("div","madd");
+    add.append(btn("📷 Додати з фото","mprim",()=>picker(f=>openSheet(blank(),{photo:f}))));
+    const sm=el("div","madd2");sm.append(btn("✍️ Вручну","g",()=>openSheet(blank())),btn("📋 З трекера","g",trackerSheet));
+    add.append(sm);mwrap.append(add);
+    /* з бота */
+    const pd=pending();
+    if(pd.length){const bx=el("div","mbox");bx.append(el("div","msect","Від бота (/vaga) · "+pd.length));
+      pd.forEach(i=>{const rw=el("div","mrow");const src=i.ph?RAW+i.ph:"";
+        const mid=el("div","mrb");mid.append(el("div","mrt",i.t||"Річ"),el("div","tags",i.g+" г"+(i.src==="ai"?" (оцінка)":"")+(i.b?" · "+i.b+" ₴":"")));
+        const right=el("div","mrr");
+        right.append(btn("Додати","",()=>openSheet(blank({bid:i.id,oid:i.oid||undefined,t:i.t||"",b:i.b||"",w:i.g,ws:i.src||"hand",bd:i.ts||Date.now()}),{photoUrl:src||null})),
+          btn("✕","g",()=>{skip=[i.id,...skip].slice(0,200);store.set("m_skip",JSON.stringify(skip));render()}));
+        rw.append(thumbEl({},"",src),mid,right);bx.append(rw)});
+      mwrap.append(bx)}
+    /* фільтр + список */
+    const seg=el("div","mseg");
+    for(const [k,n,c] of [["open","В обороті",open.length],["sold","Продані",recs.length-open.length],["all","Усі",recs.length]])
+      seg.append(btn(n+" "+c,filt===k?"on":"",()=>{filt=k;render()}));
+    mwrap.append(seg);
+    const list=recs.filter(r=>filt==="all"||(filt==="sold")===sold(r)).sort((a,b)=>(b.sd||b.bd||0)-(a.sd||a.bd||0));
+    const l=el("div","mlist");
+    l.append(...(list.length?list.map(row):[el("div","empty",recs.length?"Тут порожньо":"Записів ще немає. Натисніть «📷 Додати з фото».")]));
+    mwrap.append(l);
+    /* статистика — згорнута */
+    const months=[];for(let i=5;i>=0;i--){const d=new Date(yy,mm-1-i,1);months.push(d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"))}
     const pm=months.map(m=>recs.filter(r=>sold(r)&&mOf(r)===m).reduce((a,r)=>a+net(r),0));
-    if(pm.some(v=>v)){
-      const mx=Math.max(...pm.map(Math.abs),1),ch=el("div","mchart");
-      months.forEach((m,i)=>{const col=el("div","mcol");const bar=el("div","mbar"+(pm[i]<0?" neg":""));bar.style.height=Math.max(2,Math.abs(pm[i])/mx*60)+"px";
-        bar.title=eur(pm[i]);col.append(el("div","tags",fmt(pm[i])),bar,el("div","tags",m.slice(5)+"."+m.slice(2,4)));ch.append(col)});
-      mwrap.append(ch)}
+    const st=el("details","mmore mstats");st.open=showStats;st.ontoggle=()=>{showStats=st.open};
+    st.append(el("summary",null,"Статистика"));
+    const mx=Math.max(...pm.map(Math.abs),1),ch=el("div","mchart");
+    months.forEach((m,i)=>{const col=el("div","mcol");const bar=el("div","mbr"+(pm[i]<0?" neg":""));bar.style.height=Math.max(2,Math.abs(pm[i])/mx*60)+"px";
+      col.append(el("div","tags",fmt(pm[i])),bar,el("div","tags",MONTHS[+m.slice(5)-1].slice(0,3)));ch.append(col)});
+    st.append(ch);
     if(typeof brandByTitle==="function"){
       const by={};recs.filter(sold).forEach(r=>{const b=brandByTitle(r.t||"")||"";if(!b)return;(by[b]=by[b]||{n:0,p:0,c:0});by[b].n++;by[b].p+=net(r);by[b].c+=costEur(r)});
       const top=Object.entries(by).sort((a,b)=>b[1].p-a[1].p).slice(0,5);
-      if(top.length){const bx=el("div","mtile mtop");bx.append(el("div","tags","Найприбутковіші бренди"));
+      if(top.length){st.append(el("div","msect","Найприбутковіші бренди"));
         top.forEach(([id,v])=>{const nm=((typeof BRANDS!=="undefined"&&BRANDS.find(x=>x.id===id))||{}).name||id;
-          const x=el("div");x.append(el("span",null,nm+" · "+v.n+" шт"),el("b",null,(v.p>=0?"+":"")+eur(v.p)+" · ROI "+pct(v.c?v.p/v.c:NaN)));bx.append(x)});
-        mwrap.append(bx)}}
-    /* курс і налаштування */
-    const info=el("div","tags mrate","Курс "+(RATE.src==="nbu"?"НБУ"+(RATE.date?" на "+RATE.date:""):"з налаштувань (НБУ недоступний)")
-      +": 1 € = "+uahPerEur(rate())+" ₴ · Вінниця → Європа "+fmt(CFG.k,1)+" €/кг + "+fmt(CFG.pk)+" г");
-    mwrap.append(info);
-    /* додавання */
-    const add=el("div","act");
-    const nb=el("button","btn","+ Нова річ");nb.type="button";
-    nb.onclick=()=>{editing=blank();render()};
-    const tb=el("button","btn g","З трекера");tb.type="button";
-    const pick=el("div");tb.onclick=()=>pickFromTracker(pick);
-    const sb=el("button","btn g","⚙️");sb.type="button";sb.title="Налаштування";sb.onclick=()=>{showCfg=!showCfg;render()};
-    add.append(nb,tb,sb);mwrap.append(add,pick);
-    if(showCfg)mwrap.append(cfgForm());
-    if(editing){const isNew=!recs.includes(editing);mwrap.append(form(editing,isNew))}
-    /* фільтри + список */
-    const ch=el("div","chips");
-    for(const [k,n] of [["all","Усі"],["open","В обороті"],["sold","Продані"]]){
-      const x=el("button","chip");x.type="button";x.setAttribute("aria-pressed",String(filt===k));
-      x.append(n+" ",el("b",null,String(k==="all"?recs.length:k==="open"?open.length:recs.length-open.length)));
-      x.onclick=()=>{filt=k;render()};ch.append(x)}
-    mwrap.append(ch);
-    const list=recs.filter(r=>filt==="all"||(filt==="sold")===sold(r)).sort((a,b)=>(b.sd||b.bd||0)-(a.sd||a.bd||0));
-    const g=el("div","grid");g.append(...(list.length?list.map(card):[el("div","empty","Записів ще немає. Додайте першу річ.")]));
-    mwrap.append(g);
+          const x=el("div","mkv");x.append(el("span",null,nm+" · "+v.n+" шт"),el("b",null,sgn(v.p)+" · ROI "+pct(v.c?v.p/v.c:NaN)));st.append(x)})}}
+    mwrap.append(st);
   }
 
   const css=document.createElement("style");
-  css.textContent=".mform{display:grid;grid-template-columns:1fr 1fr;gap:8px;background:var(--surface);border-radius:12px;padding:12px;margin:10px 0}.mform .wide{grid-column:1/-1}"
-   +".msum{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 10px}.mtile{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:9px 11px}"
-   +".msum label{grid-column:1/-1}.mres{display:grid;gap:6px;margin:6px 0}.mres .btn{text-align:left}.mwrap .act{margin:8px 0}"
-   +".mtile .ok{color:var(--st-yes)}.mtile .bad{color:var(--st-no)}"
-   +".mweight{display:grid;grid-template-columns:1fr auto;gap:6px 8px;align-items:end}.mweight .act{margin:0}.mweight .tags{grid-column:1/-1}"
-   +".mcalc{display:grid;gap:3px;border-top:1px solid var(--line);padding-top:8px}.mcalc div,.mtop div{display:flex;justify-content:space-between;gap:8px}"
-   +".mchart{display:flex;gap:6px;align-items:flex-end;margin:0 0 10px;padding:8px 10px;background:var(--surface);border:1px solid var(--line);border-radius:12px}"
-   +".mcol{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px}.mbar{width:70%;background:var(--st-yes);border-radius:4px 4px 0 0}.mbar.neg{background:var(--st-no)}"
-   +".mtop{margin:0 0 10px;display:grid;gap:4px}.mrate{margin:0 0 4px}";
+  css.textContent=`
+#money{padding-bottom:30px}
+#money .btn,.msheet .btn{min-height:42px}
+.mnav{display:flex;gap:6px;align-items:center;margin:2px 0 10px}.mnav .btn{flex:none;width:42px;padding:0;font-size:18px}
+.mmon{flex:1;text-align:center;font-weight:800;font-size:16px;text-transform:capitalize}
+.mhero{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-bottom:10px}
+.mhv{font-size:30px;font-weight:800;margin:2px 0}#money .ok,.msheet .ok{color:var(--st-yes)}#money .bad,.msheet .bad{color:var(--st-no)}
+.mhero2{display:grid;grid-template-columns:1fr 1fr;gap:8px;border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
+.madd{display:grid;gap:8px;margin-bottom:12px}.madd .mprim{font-size:16px;min-height:50px}.madd2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mbox{background:var(--surface);border:1px solid var(--st-wait);border-radius:14px;padding:8px 10px;margin-bottom:12px}
+.msect{font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:2px 0 4px}
+.mseg{display:grid;grid-template-columns:repeat(3,1fr);background:var(--surface);border-radius:12px;padding:3px;gap:3px;margin-bottom:8px}
+.mseg .btn{min-height:36px!important;background:transparent;border:0;color:var(--muted);font-size:13px;padding:4px}.mseg .btn.on{background:var(--accent);color:var(--accent-fg)}
+.mlist{display:grid;gap:8px}.mpad{margin-top:10px}
+.mrow{display:flex;gap:10px;align-items:center;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:8px;color:var(--fg);font:inherit;cursor:pointer}
+.mbox .mrow{background:transparent;border:0;padding:6px 0;cursor:default}
+.mth{flex:none;width:56px;height:56px;border-radius:10px;background:var(--surface2);display:grid;place-items:center;font-size:24px;overflow:hidden}
+.mth img{width:100%;height:100%;object-fit:cover}.mth.big{width:96px;height:96px;font-size:36px;cursor:pointer}
+.mrb{flex:1;min-width:0}.mrt{font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mrr{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:4px;text-align:right}.mrr b{font-size:15px}.mrr small{font-size:10px;color:var(--muted)}
+.mrr .btn{min-height:32px!important;padding:4px 10px;font-size:12px}
+.mbox .mrr{flex-direction:row}
+.mmore{background:var(--surface);border-radius:12px;margin:12px 0 0;padding:0 12px}.mmore summary{padding:12px 0;font-weight:700;cursor:pointer}
+.mmore[open]{padding-bottom:12px}.msec .mmore{background:transparent;padding:0;margin:0}.msec .mmore summary{padding:4px 0;font-size:13px;color:var(--muted);font-weight:600}
+.mchart{display:flex;gap:6px;align-items:flex-end;margin:0 0 12px}
+.mcol{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px}.mbr{width:70%;background:var(--st-yes);border-radius:4px 4px 0 0}.mbr.neg{background:var(--st-no)}
+.mkv{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:3px 0}
+body.msheet-on{overflow:hidden}
+.msheet{position:fixed;inset:0;z-index:50;background:var(--bg);overflow-y:auto;padding:10px 14px 90px;-webkit-overflow-scrolling:touch}
+.msheet[hidden]{display:none}
+.mhead{display:flex;align-items:center;gap:10px;margin-bottom:12px}.mhead .mx{width:42px;flex:none;padding:0}.mtitle{font-weight:800;font-size:17px}
+.mtopbox{display:flex;gap:12px;align-items:flex-start;margin-bottom:8px}.minfo{flex:1;min-width:0;display:grid;gap:6px}
+.mwrow,.min{display:flex;align-items:center;gap:6px}.munit{flex:none;color:var(--muted);font-weight:700;min-width:30px}
+.msheet input{font-size:16px;padding:10px}
+.mwide{width:100%;margin-bottom:12px}
+.msec{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-bottom:10px;display:grid;gap:8px}
+.mf{display:grid;grid-template-columns:1fr 140px;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--fg)}
+.mf[hidden]{display:none}
+.mship{font-weight:700;font-size:14px}
+.mres2{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px;display:grid;gap:4px;margin-bottom:10px}
+.mres2>div{display:flex;justify-content:space-between;gap:8px;font-size:13px}
+.mres2 .mbig{display:grid;gap:0;margin-bottom:6px}.mbig span{font-size:12px;color:var(--muted)}.mbig b{font-size:26px}.mbig small{color:var(--muted)}
+.mbig.ok b{color:var(--st-yes)}.mbig.bad b{color:var(--st-no)}
+.mbar2{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
+.mbar2 .btn{flex:1;min-height:48px;font-size:16px}.mbar2 .mdel{flex:none;width:56px}
+`;
   document.head.append(css);
 })();
