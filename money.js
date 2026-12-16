@@ -44,6 +44,9 @@
   }
   const rate=()=>RATE.v;
   const uahPerEur=v=>fmt(1/v,1);
+  /* гривневий еквівалент балансу за сьогоднішнім курсом НБУ */
+  const uah=(n,signed)=>(n<0?"−":signed?"+":"")+fmt(Math.abs(n)/rate())+" ₴";
+  const uahEl=(n,signed)=>el("div","muah",uah(n,signed));
 
   /* розрахунки (усе в €) */
   const kOf=r=>r.k!=null&&r.k!==""?+r.k:CFG.k;
@@ -305,7 +308,7 @@
     mid.append(el("div","mst st-"+k,ST[k][0]+" "+ST[k][1]));
     mid.append(el("div","tags",sold(r)?"продано за "+eur0(+r.p)+" · ROI "+pct(roi(r)):(+r.w>0?fmt(+r.w)+" г · ":"")+"собів. "+eur(costEur(r))));
     const right=el("div","mrr");
-    if(sold(r))right.append(el("b",net(r)>=0?"ok":"bad",sgn(net(r))));
+    if(sold(r))right.append(el("b",net(r)>=0?"ok":"bad",sgn(net(r))),el("small",null,uah(net(r),true)));
     else right.append(el("b",null,eur0(goalPrice(r))),el("small",null,"ціна для +"+CFG.goal+"%"));
     const nx=NEXT[k];
     if(nx)right.append(btn(nx[1],(nx[0]==="paid"?"":"y ")+"msold",e=>{e.stopPropagation();
@@ -331,12 +334,12 @@
     const open=recs.filter(r=>stOf(r)==="bought"),inv=open.reduce((a,r)=>a+costEur(r),0);
     const all=recs.filter(sold).reduce((a,r)=>a+net(r),0);
     const hero=el("div","mhero");
-    hero.append(el("div","tags","Чистий прибуток за місяць"),el("div","mhv "+(profit>=0?"ok":"bad"),sgn(profit)),
+    hero.append(el("div","tags","Чистий прибуток за місяць"),el("div","mhv "+(profit>=0?"ok":"bad"),sgn(profit)),uahEl(profit,true),
       el("div","tags","Продано "+inM.length+" шт на "+eur0(rev)+" · ROI "+pct(costM?profit/costM:NaN)));
-    if(owed.length)hero.append(el("div","tags mowed","🏷 Ще не прийшло: "+eur0(owedSum)+" за "+owed.length+" шт"));
+    if(owed.length)hero.append(el("div","tags mowed","🏷 Ще не прийшло: "+eur0(owedSum)+" ("+uah(owedSum)+") за "+owed.length+" шт"));
     const h2=el("div","mhero2");
-    const kv=(a,b)=>{const x=el("div");x.append(el("div","tags",a),el("b",null,b));return x};
-    h2.append(kv("В обороті",eur0(inv)+" · "+open.length+" шт"),kv("За весь час",sgn(all)));
+    const kv=(a,b,u)=>{const x=el("div");x.append(el("div","tags",a),el("b",null,b),el("div","muah",u));return x};
+    h2.append(kv("В обороті · "+open.length+" шт",eur0(inv),uah(inv)),kv("За весь час",sgn(all),uah(all,true)));
     hero.append(h2);mwrap.append(hero);
     /* додавання */
     const add=el("div","madd");
@@ -366,8 +369,8 @@
       const rev=inTab.reduce((a,r)=>a+expRev(r),0),prof=inTab.reduce((a,r)=>a+expRev(r)-costEur(r),0);
       const guess=inTab.filter(r=>!sold(r)&&!(+r.p>0)).length,paused=inTab.filter(r=>off(r)).length;
       const bx=el("div","mexp");
-      bx.append(el("div","tags","Очікуваний баланс"),el("div","mev "+(prof>=0?"ok":"bad"),sgn(prof)),
-        el("div","tags","Отримаєте "+eur0(rev)+" за "+inTab.length+" шт"+(guess?" · "+guess+" шт за ціною для +"+CFG.goal+"%":"")));
+      bx.append(el("div","tags","Очікуваний баланс"),el("div","mev "+(prof>=0?"ok":"bad"),sgn(prof)),uahEl(prof,true),
+        el("div","tags","Отримаєте "+eur0(rev)+" ("+uah(rev)+") за "+inTab.length+" шт"+(guess?" · "+guess+" шт за ціною для +"+CFG.goal+"%":"")));
       if(paused)bx.append(el("div","tags mowed","Враховано "+paused+" шт на паузі / в очікуванні — у загальний актив не входять"));
       if(inTab.length)mwrap.append(bx)}
     const list=recs.filter(GRP[filt]||GRP.open).sort((a,b)=>(b.sd||b.bd||0)-(a.sd||a.bd||0));
@@ -423,6 +426,7 @@
 .mst{font-size:11px;font-weight:700;margin:1px 0}.st-wait{color:var(--muted)}.st-bought{color:var(--st-reply)}.st-sold{color:var(--st-wait)}.st-paid{color:var(--st-yes)}.st-fail{color:var(--st-no)}.st-pause{color:var(--muted)}
 .mrow.moff{opacity:.55}.mowed{color:var(--st-wait)!important;margin-top:2px}
 .mexp{background:var(--surface);border:1px dashed var(--line);border-radius:12px;padding:8px 12px;margin-bottom:8px}.mev{font-size:20px;font-weight:800}
+.muah{font-size:13px;font-weight:600;color:var(--muted);margin-top:-2px}.mhero .muah{margin-bottom:4px}
 .mkv{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:3px 0}
 body.msheet-on{overflow:hidden}
 .msheet{position:fixed;inset:0;z-index:50;background:var(--bg);overflow-y:auto;padding:10px 14px 90px;-webkit-overflow-scrolling:touch}
