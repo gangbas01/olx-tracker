@@ -57,7 +57,13 @@
   const roi=r=>costEur(r)>0?net(r)/costEur(r):NaN;                     /* ROI: прибуток / вкладено */
   const breakEven=r=>costEur(r)+(+r.f||0);                             /* ціна «в нуль» */
   const goalPrice=r=>costEur(r)*(1+CFG.goal/100)+(+r.f||0);            /* ціна для цільового ROI */
-  const sold=r=>r.st==="sold";
+  /* статуси: wait чекаю покупку → bought куплено → sold продано, чекаю гроші → paid гроші прийшли;
+     fail не відбулось і pause пауза — не входять у жодні підсумки (як і wait: грошей ще не витрачено) */
+  const ST={wait:["⏳","Чекаю покупку"],bought:["📦","Куплено"],sold:["🏷","Продано, чекаю гроші"],paid:["💰","Гроші прийшли"],fail:["✖️","Не відбулось"],pause:["⏸","Пауза"]};
+  const stOf=r=>ST[r.st]?r.st:"bought";
+  const sold=r=>stOf(r)==="sold"||stOf(r)==="paid";
+  const off=r=>["wait","fail","pause"].includes(stOf(r));   /* не рахуються в балансі */
+  const NEXT={wait:["bought","Куплено"],bought:["sold","Продано"],sold:["paid","Гроші прийшли"]};
   const mOf=r=>(r.sd?new Date(r.sd):new Date()).toISOString().slice(0,7);
 
   /* зберігання */
@@ -202,6 +208,14 @@
       finally{pb.disabled=false;pb.textContent="📷 Інше фото / вага з фото"}}
     pb.onclick=()=>picker(usePhoto);ph.onclick=()=>picker(usePhoto);
     sheet.append(pb);
+    /* статус */
+    const stBox=el("div","mstat");
+    const drawSt=()=>{stBox.replaceChildren(...Object.entries(ST).map(([k,[ic,n]])=>{
+      const c=btn(ic+" "+n,"chip"+(stOf(r)===k?" on":""),()=>{r.st=k;
+        if(k==="sold"||k==="paid"){r.sd=r.sd||Date.now();if(!(+r.p>0))setTimeout(()=>{soldSec.scrollIntoView({block:"center"});soldSec.querySelector("input").focus()},30)}
+        if(k==="paid")r.pd=r.pd||Date.now();
+        haptic();drawSt();upd()});return c}))};
+    sheet.append(stBox);
 
     /* поля: секції */
     const num=(lab,key,unit,phd)=>{const l=el("label","mf"),i=el("input");i.type="number";i.inputMode="decimal";i.step="any";i.placeholder=phd||"0";
@@ -225,19 +239,20 @@
         ["Продати не дешевше",eur(breakEven(r))],["Ціна для +"+CFG.goal+"%",eur(goalPrice(r))]];
       const rows=L.map(([a,b])=>{const x=el("div");x.append(el("span",null,a),el("b",null,b));return x});
       const big=el("div","mbig");
+      if(off(r))big.append(el("span",null,ST[stOf(r)][0]+" "+ST[stOf(r)][1]+" — не входить у баланс"));
       if(+r.p>0){big.classList.add(net(r)>=0?"ok":"bad");big.append(el("span",null,"Чистий прибуток"),el("b",null,sgn(net(r))),el("small",null,"маржа "+pct(margin(r))+" · ROI "+pct(roi(r))+" · "+fmt(net(r)/rr)+" ₴"))}
       else big.append(el("span",null,"Собівартість"),el("b",null,eur(c)),el("small",null,"≈ "+fmt(c/rr)+" ₴ · 1 € = "+uahPerEur(rr)+" ₴"+(r.r?" (курс зафіксовано)":" (НБУ сьогодні)")));
       res.replaceChildren(big,...rows);
     }
-    upd();
+    drawSt();upd();
     /* нижня панель */
     const bar=el("div","mbar2");
     bar.append(btn("Зберегти","",()=>{
       if(!String(r.t||"").trim())r.t="Річ без назви";
       if(!r.r){r.r=rate();r.rd=RATE.date||RATE.d||today()}   /* курс фіксуємо один раз — на день внесення */
       if(+r.w>0){if(r.k==null||r.k==="")r.k=CFG.k;if(r.pk==null||r.pk==="")r.pk=CFG.pk}
-      if(+r.p>0&&!sold(r)){r.st="sold";r.sd=r.sd||Date.now()}
-      if(!(+r.p>0)&&sold(r)){r.st="bought";r.sd=0}
+      if(+r.p>0&&(stOf(r)==="wait"||stOf(r)==="bought")){r.st="sold";r.sd=r.sd||Date.now()}
+      if(!(+r.p>0)&&sold(r)){alert("Вкажіть ціну продажу");soldSec.querySelector("input").focus();return}
       if(isNew){idx.push(r.id);saveIdx();recs.push(r)}
       if(newThumb){THUMB[r.id]=newThumb;store.set("mp_"+r.id,newThumb)}
       save(r);haptic();closeSheet();render()}));
@@ -286,12 +301,18 @@
     const b=el("button","mrow");b.type="button";b.onclick=()=>openSheet(r);
     const mid=el("div","mrb");
     mid.append(el("div","mrt",r.t||"—"));
+    const k=stOf(r);
+    mid.append(el("div","mst st-"+k,ST[k][0]+" "+ST[k][1]));
     mid.append(el("div","tags",sold(r)?"продано за "+eur0(+r.p)+" · ROI "+pct(roi(r)):(+r.w>0?fmt(+r.w)+" г · ":"")+"собів. "+eur(costEur(r))));
     const right=el("div","mrr");
     if(sold(r))right.append(el("b",net(r)>=0?"ok":"bad",sgn(net(r))));
-    else{right.append(el("b",null,eur0(goalPrice(r))),el("small",null,"ціна для +"+CFG.goal+"%"));
-      right.append(btn("Продано","y msold",e=>{e.stopPropagation();openSheet(r,{focusSale:true})}))}
-    b.append(thumbEl(r),mid,right);return b;
+    else right.append(el("b",null,eur0(goalPrice(r))),el("small",null,"ціна для +"+CFG.goal+"%"));
+    const nx=NEXT[k];
+    if(nx)right.append(btn(nx[1],(nx[0]==="paid"?"":"y ")+"msold",e=>{e.stopPropagation();
+      if(nx[0]==="bought"){r.st="bought";save(r);haptic();render()}
+      else if(nx[0]==="paid"){r.st="paid";r.pd=Date.now();save(r);haptic();render()}
+      else openSheet(r,{focusSale:true})}));
+    b.append(thumbEl(r),mid,right);if(off(r))b.classList.add("moff");return b;
   }
 
   function render(){
@@ -305,12 +326,14 @@
     mwrap.append(nav);
     /* підсумок місяця */
     const inM=recs.filter(r=>sold(r)&&mOf(r)===month);
+    const owed=recs.filter(r=>stOf(r)==="sold"),owedSum=owed.reduce((a,r)=>a+(+r.p||0)-(+r.f||0),0);
     const profit=inM.reduce((a,r)=>a+net(r),0),rev=inM.reduce((a,r)=>a+(+r.p||0),0),costM=inM.reduce((a,r)=>a+costEur(r),0);
-    const open=recs.filter(r=>!sold(r)),inv=open.reduce((a,r)=>a+costEur(r),0);
+    const open=recs.filter(r=>stOf(r)==="bought"),inv=open.reduce((a,r)=>a+costEur(r),0);
     const all=recs.filter(sold).reduce((a,r)=>a+net(r),0);
     const hero=el("div","mhero");
     hero.append(el("div","tags","Чистий прибуток за місяць"),el("div","mhv "+(profit>=0?"ok":"bad"),sgn(profit)),
       el("div","tags","Продано "+inM.length+" шт на "+eur0(rev)+" · ROI "+pct(costM?profit/costM:NaN)));
+    if(owed.length)hero.append(el("div","tags mowed","🏷 Ще не прийшло: "+eur0(owedSum)+" за "+owed.length+" шт"));
     const h2=el("div","mhero2");
     const kv=(a,b)=>{const x=el("div");x.append(el("div","tags",a),el("b",null,b));return x};
     h2.append(kv("В обороті",eur0(inv)+" · "+open.length+" шт"),kv("За весь час",sgn(all)));
@@ -332,10 +355,11 @@
       mwrap.append(bx)}
     /* фільтр + список */
     const seg=el("div","mseg");
-    for(const [k,n,c] of [["open","В обороті",open.length],["sold","Продані",recs.length-open.length],["all","Усі",recs.length]])
-      seg.append(btn(n+" "+c,filt===k?"on":"",()=>{filt=k;render()}));
+    const GRP={open:r=>["wait","bought","sold"].includes(stOf(r)),done:r=>stOf(r)==="paid",off:r=>["fail","pause"].includes(stOf(r)),all:()=>true};
+    for(const [k,n] of [["open","Активні"],["done","Гроші прийшли"],["off","Пауза / ✖"],["all","Усі"]])
+      seg.append(btn(n+" "+recs.filter(GRP[k]).length,filt===k?"on":"",()=>{filt=k;render()}));
     mwrap.append(seg);
-    const list=recs.filter(r=>filt==="all"||(filt==="sold")===sold(r)).sort((a,b)=>(b.sd||b.bd||0)-(a.sd||a.bd||0));
+    const list=recs.filter(GRP[filt]||GRP.open).sort((a,b)=>(b.sd||b.bd||0)-(a.sd||a.bd||0));
     const l=el("div","mlist");
     l.append(...(list.length?list.map(row):[el("div","empty",recs.length?"Тут порожньо":"Записів ще немає. Натисніть «📷 Додати з фото».")]));
     mwrap.append(l);
@@ -369,8 +393,8 @@
 .madd{display:grid;gap:8px;margin-bottom:12px}.madd .mprim{font-size:16px;min-height:50px}.madd2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .mbox{background:var(--surface);border:1px solid var(--st-wait);border-radius:14px;padding:8px 10px;margin-bottom:12px}
 .msect{font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:2px 0 4px}
-.mseg{display:grid;grid-template-columns:repeat(3,1fr);background:var(--surface);border-radius:12px;padding:3px;gap:3px;margin-bottom:8px}
-.mseg .btn{min-height:36px!important;background:transparent;border:0;color:var(--muted);font-size:13px;padding:4px}.mseg .btn.on{background:var(--accent);color:var(--accent-fg)}
+.mseg{display:grid;grid-template-columns:repeat(4,1fr);background:var(--surface);border-radius:12px;padding:3px;gap:3px;margin-bottom:8px}
+.mseg .btn{min-height:36px!important;background:transparent;border:0;color:var(--muted);font-size:12px;padding:4px;white-space:normal;line-height:1.15}.mseg .btn.on{background:var(--accent);color:var(--accent-fg)}
 .mlist{display:grid;gap:8px}.mpad{margin-top:10px}
 .mrow{display:flex;gap:10px;align-items:center;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:8px;color:var(--fg);font:inherit;cursor:pointer}
 .mbox .mrow{background:transparent;border:0;padding:6px 0;cursor:default}
@@ -384,6 +408,9 @@
 .mmore[open]{padding-bottom:12px}.msec .mmore{background:transparent;padding:0;margin:0}.msec .mmore summary{padding:4px 0;font-size:13px;color:var(--muted);font-weight:600}
 .mchart{display:flex;gap:6px;align-items:flex-end;margin:0 0 12px}
 .mcol{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px}.mbr{width:70%;background:var(--st-yes);border-radius:4px 4px 0 0}.mbr.neg{background:var(--st-no)}
+.mstat{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 12px}.mstat .chip{min-height:36px!important}.mstat .chip.on{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.mst{font-size:11px;font-weight:700;margin:1px 0}.st-wait{color:var(--muted)}.st-bought{color:var(--st-reply)}.st-sold{color:var(--st-wait)}.st-paid{color:var(--st-yes)}.st-fail{color:var(--st-no)}.st-pause{color:var(--muted)}
+.mrow.moff{opacity:.55}.mowed{color:var(--st-wait)!important;margin-top:2px}
 .mkv{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:3px 0}
 body.msheet-on{overflow:hidden}
 .msheet{position:fixed;inset:0;z-index:50;background:var(--bg);overflow-y:auto;padding:10px 14px 90px;-webkit-overflow-scrolling:touch}
