@@ -126,8 +126,8 @@
       const rr=rOf(r),c=costEur(r),sh=shipEur(r);
       const lines=[
         ["Курс",(r.r?"зафіксовано ":"НБУ сьогодні ")+"1 € = "+uahPerEur(rr)+" ₴"],
-        ["Гривні → €",fmt(uahSum(r))+" ₴ = "+eur(uahSum(r)*rr)],
-        ["Доставка в Італію",+r.w>0?"("+fmt(+r.w)+" + "+fmt(pkOf(r))+" г) × "+fmt(kOf(r),1)+" €/кг = "+eur(sh):eur(sh)],
+        ["Гривні (OLX + НП + інше) → €",fmt(uahSum(r))+" ₴ = "+eur(uahSum(r)*rr)],
+        ["Вінниця → Європа",+r.w>0?"("+fmt(+r.w)+" + "+fmt(pkOf(r))+" г) × "+fmt(kOf(r),1)+" €/кг = "+eur(sh):eur(sh)],
         ["Собівартість",eur(c)+" · "+fmt(c/rr)+" ₴"],
         ["Ціна в нуль",eur(breakEven(r))],
         ["Ціна для +"+CFG.goal+"%",eur(goalPrice(r))]];
@@ -153,9 +153,9 @@
       finally{pb.disabled=false;pb.textContent="📷 Вага з фото"}};
     wbox.append(wf,el("div","act"),wnote,fi);wbox.children[1].append(pb);
     d.append(t,wbox,
-      field("Купівля на OLX, ₴","b",r,"₴",null,upd),field("Доставка НП, ₴","d",r,"₴",null,upd),
-      field("Інше (пакети, бирки…), ₴","o",r,"₴",null,upd),field("Тариф доставки, €/кг","k",r,String(CFG.k),null,upd));
-    if(!(+r.w>0))d.append(field("Доставка в Італію вручну, € (якщо без ваги)","s",r,"€",null,upd));
+      field("Купівля на OLX, ₴","b",r,"₴",null,upd),field("Нова пошта Овруч → Вінниця, ₴","d",r,"₴",null,upd),
+      field("Інше (пакети, бирки…), ₴","o",r,"₴",null,upd),field("Тариф Вінниця → Європа, €/кг","k",r,String(CFG.k),null,upd));
+    if(!(+r.w>0))d.append(field("Вінниця → Європа вручну, € (якщо без ваги)","s",r,"€",null,upd));
     d.append(field("Ціна продажу на Vinted, €","p",r,"€",null,upd),field("Комісії / оплата, €","f",r,"€ (0 — якщо немає)",null,upd),calc);
     upd();
     const row=el("div","act wide");
@@ -180,7 +180,7 @@
     const d=el("div","mform");
     const f=(lab,key)=>{const l=el("label",null,lab),i=el("input");i.type="number";i.inputMode="decimal";i.step="any";i.value=CFG[key];
       i.oninput=()=>{if(i.value!==""&&+i.value>=0)CFG[key]=+i.value};l.append(i);return l};
-    d.append(f("Тариф Віталія, €/кг","k"),f("Запас на пакування, г","pk"),f("Цільовий ROI, %","goal"));
+    d.append(f("Тариф Віталія Вінниця → Європа, €/кг","k"),f("Запас на пакування, г","pk"),f("Цільовий ROI, %","goal"));
     const n=el("div","tags wide","Тариф і пакування записуються в кожну річ при збереженні, тож зміна не чіпає старі записи.");
     const row=el("div","act wide"),s=el("button","btn","Зберегти");s.type="button";s.onclick=()=>{saveCfg();showCfg=false;render()};row.append(s);
     d.append(n,row);return d;
@@ -204,7 +204,7 @@
     const c=el("div","card mcard");c.style.setProperty("--c",sold(r)?(net(r)>=0?"var(--st-yes)":"var(--st-no)"):"var(--st-wait)");
     const b=el("div","b");
     b.append(el("div","t",r.t||"—"));
-    b.append(el("div","tags","Собівартість: "+eur(costEur(r))+" ("+fmt(uahSum(r))+" ₴ + доставка "+eur(shipEur(r))+(+r.w>0?", "+fmt(+r.w)+" г":"")+")"));
+    b.append(el("div","tags","Собівартість: "+eur(costEur(r))+" ("+fmt(uahSum(r))+" ₴ + до Європи "+eur(shipEur(r))+(+r.w>0?", "+fmt(+r.w)+" г":"")+")"));
     if(sold(r)){b.append(el("div","tags","Продано: "+eur(+r.p)+(r.f?" · комісії "+eur(+r.f):"")+" · маржа "+pct(margin(r))+" · ROI "+pct(roi(r))));
       b.append(el("div","price",(net(r)>=0?"+":"")+eur(net(r))))}
     else{b.append(el("div","tags","В нуль: "+eur(breakEven(r))+" · для +"+CFG.goal+"%: "+eur(goalPrice(r))));b.append(el("div","price","В обороті"))}
@@ -249,7 +249,7 @@
         mwrap.append(bx)}}
     /* курс і налаштування */
     const info=el("div","tags mrate","Курс "+(RATE.src==="nbu"?"НБУ"+(RATE.date?" на "+RATE.date:""):"з налаштувань (НБУ недоступний)")
-      +": 1 € = "+uahPerEur(rate())+" ₴ · доставка "+fmt(CFG.k,1)+" €/кг + "+fmt(CFG.pk)+" г");
+      +": 1 € = "+uahPerEur(rate())+" ₴ · Вінниця → Європа "+fmt(CFG.k,1)+" €/кг + "+fmt(CFG.pk)+" г");
     mwrap.append(info);
     /* додавання */
     const add=el("div","act");
