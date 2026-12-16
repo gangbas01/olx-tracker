@@ -18,12 +18,14 @@
 ## Порядок (для Claude, вбудований браузер на комп'ютері користувача)
 
 1. Відкрити `https://www.olx.ua/uk/myaccount/answers/?my_ads=0` (має бути вхід в акаунт).
-2. Прокрутити список розмов до кінця (прокручувати сам контейнер списку, `scrollTop=scrollHeight`, пауза 1,5 с, поки кількість
-   `[data-testid^="conversations-list-item-"]` не перестане рости).
+2. Прокрутити список розмов до кінця: контейнер `section` зі списком; у циклі `scrollTop=0`, потім `scrollTop=scrollHeight`,
+   `dispatchEvent(new Event('scroll'))` і `WheelEvent('wheel',{deltaY:800})`, пауза 1,5 с, поки кількість
+   `[data-testid^="conversations-list-item-"]` не перестане рости (у прихованій панелі без цього вантажиться лише 10).
 3. Для кожної розмови взяти: id (з `data-testid`), назву (`list-item-context-title`), id фото з `img` (`files/<id>/`).
 4. Завантажити `https://raw.githubusercontent.com/gangbas01/olx-tracker/main/items.json`, зіставити розмову з оголошенням
    за id фото (`photo`/`photos`), інакше за точною назвою.
 5. Для кожної зіставленої розмови клікнути її (пачками по ~12, пауза 2,5 с — інструмент обмежений 45 с) і прочитати
    `[data-testid="messages-list-container"]`: `sent-message` — наші, `received-message` — продавця.
 6. Вердикт за повідомленнями продавця після нашого першого питання (див. таблицю). Без повідомлень продавця — `sent`.
+6a. Перевіряти лише нові розмови і ті, що мають `sent`/`reply` у `replies.json`.
 7. Оновити `replies.json` (злити з наявним, `checkedAt` — час перевірки), закомітити в `main`.

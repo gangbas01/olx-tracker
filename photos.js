@@ -7,6 +7,7 @@
 (function(){
   const RAW="https://raw.githubusercontent.com/gangbas01/olx-tracker/photo-drafts/";
   const API="https://api.github.com/repos/gangbas01/olx-tracker/contents/drafts.json?ref=photo-drafts";
+  const BOT="my88_olx77_tracker_bot";
   const $=id=>document.getElementById(id);
   const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
   const PST={none:["Нова","var(--st-new)"],q:["У черзі на чернетку","var(--st-wait)"],draft:["Чернетка готова · перевірте й опублікуйте","var(--st-yes)"],cancel:["Відмінено","var(--st-no)"]};
@@ -50,6 +51,14 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
   const st=(k,v)=>{if(typeof store!=="undefined")store.set(k,v)};
   function setP(it,s){it.ps=s;st("ph_"+it.id,s==="none"?"":s);
     if(typeof tg!=="undefined"&&tg&&tg.HapticFeedback)tg.HapticFeedback.selectionChanged();prender()}
+  /* «Замінити фон»: просимо бота поставити поточний фон (/fon) на перше фото.
+     Трекер з кнопки «📋 Трекер» передає запит через sendData (вікно закриється, фото прийде в чат);
+     інакше — посилання t.me/<бот>?start=bg_<id>. */
+  function rebg(it){
+    const T=typeof tg!=="undefined"&&tg;
+    if(T&&!T.initData&&T.sendData){T.sendData(JSON.stringify({rebg:it.id}));return}
+    const u="https://t.me/"+BOT+"?start=bg_"+it.id;
+    if(T&&T.openTelegramLink)T.openTelegramLink(u);else window.open(u,"_blank")}
   const choice=(it,i)=>{const p=it.photos[i];return p.proc?(it.pc[i]||"p"):"o"};
   function toggle(it,i){if(!it.photos[i].proc)return;
     const s=it.photos.map((_,k)=>choice(it,k));s[i]=s[i]==="p"?"o":"p";it.pc=s.join("");st("pc_"+it.id,it.pc);prender()}
@@ -72,7 +81,7 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
     const b=el("div","b");
     const title=(it.olx&&it.olx.title)||it.caption||"Без підпису";
     b.append(el("div","t",title));
-    const meta=[it.created,it.photos.length+" фото",it.olx&&it.olx.price?it.olx.price+" ₴ на OLX":"",vp?"≈ €"+vp+" для Vinted":"",PST[s][0]].filter(Boolean);
+    const meta=[it.created,it.photos.length+" фото",it.size?"розмір "+it.size:"",it.price?"€"+it.price:"",it.olx&&it.olx.price?it.olx.price+" ₴ на "+(it.olx.src==="shafa"?"Shafa":"OLX"):"",vp?"≈ €"+vp+" для Vinted":"",PST[s][0]].filter(Boolean);
     b.append(el("div","tags",meta.join(" · ")));
     if(it.caption&&it.olx&&it.olx.title)b.append(el("div","tags","Підпис: "+it.caption));
     const notes=it.photos.map((p,i)=>p.note?"фото "+(i+1)+": "+p.note:"").filter(Boolean);
@@ -86,13 +95,14 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
       const r=el("div","row");r.append(cp("Копіювати назву",()=>tx.title),cp("Копіювати опис",()=>(tx.description+"\n\n"+(tx.hashtags||"")).trim()));
       pk.append(r);b.append(pk)}
     else b.append(el("div","tags","Тексти ще не написані (немає ключа Gemini у бота) — напише задача чернеток."));
-    if(it.olx&&it.olx.url){const a=el("a","lnk","Оголошення OLX ↗");a.href=it.olx.url;a.target="_blank";a.rel="noopener";
+    if(it.olx&&it.olx.url){const a=el("a","lnk","Оголошення "+(it.olx.src==="shafa"?"Shafa":"OLX")+" ↗");a.href=it.olx.url;a.target="_blank";a.rel="noopener";
       a.onclick=e=>{if(typeof tg!=="undefined"&&tg){e.preventDefault();tg.openLink(it.olx.url)}};b.append(a)}
     const act=el("div","act");
     const btn=(t,cls,fn)=>{const x=el("button","btn "+cls,t);x.type="button";x.onclick=fn;act.append(x)};
     if(s==="none"){btn("В чернетку Vinted","y",()=>setP(it,"q"));btn("Відмінити","n",()=>setP(it,"cancel"))}
     if(s==="q"){btn("Чернетку створено","y",()=>setP(it,"draft"));btn("Скасувати","g",()=>setP(it,"none"))}
     if(s==="draft"||s==="cancel")btn("↺ Повернути","g",()=>setP(it,"none"));
+    if(s!=="cancel")btn("🖼 Замінити фон","g",()=>rebg(it));
     b.append(act);c.append(gal,b);return c;
   }
 
@@ -102,7 +112,7 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
     const cnt=k=>pitems.filter(i=>(i.ps||"none")===k).length;
     const ch=$("pchips");ch.replaceChildren();
     for(const [k,n] of F){const x=el("button","chip");x.type="button";x.setAttribute("aria-pressed",String(pf===k));x.append(n+" ",el("b",null,String(cnt(k))));x.onclick=()=>{pf=k;prender()};ch.append(x)}
-    $("pinfo").textContent="Тап по фото — оброблене ↔ оригінал. Оновлено: "+(updated||"—")+". Фото видаляються з GitHub через 21 день або кнопкою «Видалити» в чаті бота.";
+    $("pinfo").textContent="Чергу для Vinted ставить кнопка «В чернетку» в чаті бота. Тап по фото — оброблене ↔ оригінал. «🖼 Замінити фон» — бот поставить ваш фон (/fon) на перше фото й надішле його в чат; тут воно оновиться за хвилину. Оновлено: "+(updated||"—")+". Фото видаляються з GitHub через 21 день або кнопкою «Видалити» в чаті бота.";
     const list=pitems.filter(i=>(i.ps||"none")===pf);
     $("pgrid").replaceChildren(...(list.length?list.map(card):[el("div","empty",pf==="none"?"Надішліть фото речі боту — вона з'явиться тут":"Нічого немає")]));
     const n=cnt("q");pq.hidden=!n;pq.firstChild.textContent="Фото в черзі на чернетку: "+n;
@@ -117,7 +127,7 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
     try{
       const d=await getDrafts();pitems=d.items||[];updated=d.updated||"";
       const sv=typeof store!=="undefined"?await store.getAll(pitems.flatMap(i=>["ph_"+i.id,"pc_"+i.id])):{};
-      pitems.forEach(i=>{i.ps=sv["ph_"+i.id]||"none";i.pc=sv["pc_"+i.id]||""});
+      pitems.forEach(i=>{i.ps=sv["ph_"+i.id]||(i.status&&i.status!=="new"?i.status:"none");i.pc=sv["pc_"+i.id]||""});
     }catch(e){$("pgrid").replaceChildren(el("div","empty","Ще немає фото від бота (або не вдалося завантажити drafts.json)"));return}
     prender();
   }

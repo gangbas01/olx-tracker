@@ -9,6 +9,9 @@
 Як користуватися:
   * Надішліть боту альбом фото однієї речі. Підпис до альбому — ID або посилання OLX
     (тоді в трекері підтягнеться назва й ціна) або просто опис («куртка TNF M»).
+  * Посилання Shafa (окремим повідомленням або в підписі до альбому) — бот бере з оголошення назву,
+    ціну, бренд, розмір і опис як підказку для тексту. Фото з Shafa НЕ береться (умови Shafa §6.2, §3.18):
+    фото речі — ваші власні.
   * Фото бирки, складу, дефектів — з підписом «бирка» / «склад» / «дефект» / «оригінал»:
     такі фото НЕ обробляються (ні ШІ, ні світло), ідуть як є.
   * Фото, що прийшли з паузою до GROUP_SEC секунд, — одна річ.
@@ -34,9 +37,10 @@
   PHOTO_DIR           робоча копія гілки photo-drafts, за замовчуванням ~/olx-photos
   PHOTO_KEEP_DAYS     скільки днів тримати фото, за замовчуванням 21
   PHOTO_BG            0 — не міняти фон у безкоштовному режимі навіть якщо є rembg
+  PHOTO_BG_AUTO       1 — автоматично міняти фон на першому фото нових речей (за замовчуванням вимкнено)
 """
 import base64, datetime, io, json, os, pathlib, random, re, shutil, string, subprocess, sys, time
-import urllib.error, urllib.parse, urllib.request
+import queue, threading, urllib.error, urllib.parse, urllib.request
 import uuid
 
 from PIL import Image, ImageFilter, ImageOps, ImageStat
@@ -64,20 +68,24 @@ GEM_MODELS = [m.strip() for m in os.environ.get(
 PHOTO_DIR = pathlib.Path(os.path.expanduser(os.environ.get("PHOTO_DIR", "~/olx-photos")))
 KEEP_DAYS = int(os.environ.get("PHOTO_KEEP_DAYS", "21"))
 USE_BG = os.environ.get("PHOTO_BG", "1") != "0"
+# Автозаміна фону на першому фото нових речей — вимкнена: монтаж видно. Фон — лише кнопкою «🖼 Замінити фон».
+AUTO_BG = os.environ.get("PHOTO_BG_AUTO", "0") == "1"
 BRANCH = "photo-drafts"
 REPO_URL = os.environ.get("PHOTO_REPO_URL", "https://github.com/gangbas01/olx-tracker.git")
 APP_URL = "https://gangbas01.github.io/olx-tracker/?tab=photos"
+MAX_AI_PHOTOS = 8  # скільки фото бачить Gemini
 GROUP_SEC = 12      # фото з паузою менше — одна річ
 MAX_SIDE = 1600     # довша сторона оригіналу, px
 MAX_PHOTOS = 20     # на одну річ
 
 # Тексти для Vinted: правила з VINTED_RELIST.md (крок 4) і з опису в трекері.
 TEXT_PROMPT = """Sei l'assistente di un venditore di abbigliamento di seconda mano su Vinted Italia.
-Guarda le foto (l'ultima o le ultime possono essere etichette, composizione o difetti) e i dati qui sotto,
-e prepara l'annuncio in italiano.
+Guarda le foto (numerate da 1 nell'ordine in cui arrivano) e i dati qui sotto e prepara l'annuncio in italiano.
+Alcune foto possono essere etichette (marca, taglia, composizione), primi piani o difetti:
+la TAGLIA va letta dall'etichetta, se si vede.
 
 Dati dal venditore: {caption}
-Annuncio originale OLX (in ucraino/russo): {olx}
+Annuncio originale OLX/Shafa (in ucraino/russo): {olx}
 
 Regole:
 - Titolo (massimo 60 caratteri): capo + marca + colore + "Taglia X" (se la taglia è nota) + 1-2 parole di stile.
@@ -95,14 +103,31 @@ Rispondi SOLO con JSON valido, senza testo intorno:
  "category": "tipo di capo in italiano (es. giacca, felpa, jeans) o null",
  "condition": "una di: nuovo con cartellino, nuovo senza cartellino, ottime, buone, discrete",
  "color": "colore principale in italiano",
+ "gender": "uomo, donna o unisex se si capisce, altrimenti null",
+ "label_photos": [numeri delle foto che mostrano etichette, composizione, difetti o primi piani],
  "unknown": ["cosa non si capisce e va chiesto al venditore, es. taglia, misure, composizione"]}}"""
 
 # Підпис фото, який означає «не обробляти»: бирки, склад, дефекти.
 KEEP_RE = re.compile(r"бирк|бірк|етикет|этикет|склад|состав|дефект|пляма|пятн|дірк|дырк|затяж|оригінал|оригинал|#o\b|#orig|label|tag\b", re.I)
 OLX_RE = re.compile(r"\b(ID[0-9A-Za-z]{4,})\b")
+OLX_LINK = re.compile(r"https?://(?:www\.|m\.)?olx\.ua/\S+", re.I)
+# Shafa: посилання з сайту й з кнопки «Поділитися» в додатку (shafa.ua/uk/item/227058290-…, інколи без /uk/ або з ?utm…)
+SHAFA_LINK = re.compile(r"https?://(?:[\w-]+\.)*shafa\.ua/\S+", re.I)
+SHAFA_WAIT_SEC = 30 * 60  # скільки чекати на ваші фото після посилання Shafa
 
 
 LOG_FILE = pathlib.Path.home() / "olx-photobot.log"
+
+# drafts.json і гілку photo-drafts змінюють і обробник черги (окремий потік), і кнопки в чаті
+DB_LOCK = threading.RLock()
+
+
+def locked(fn):
+    def wrap(*a, **kw):
+        with DB_LOCK:
+            return fn(*a, **kw)
+    wrap.__name__ = fn.__name__
+    return wrap
 
 
 def log(*a):
@@ -161,11 +186,18 @@ def say(text, **kw):
 
 
 def download(file_id):
-    f = tg("getFile", {"file_id": file_id})
-    if not f:
-        return None
-    with urllib.request.urlopen(f"https://api.telegram.org/file/bot{TOKEN}/{f['file_path']}", timeout=60) as r:
-        return r.read()
+    """Завантажити фото з Telegram; при збої мережі — ще 3 спроби з паузою."""
+    for attempt in range(4):
+        f = tg("getFile", {"file_id": file_id})
+        if f:
+            try:
+                with urllib.request.urlopen(f"https://api.telegram.org/file/bot{TOKEN}/{f['file_path']}",
+                                            timeout=60) as r:
+                    return r.read()
+            except Exception as e:
+                log("download:", e)
+        time.sleep(5 * (attempt + 1))
+    return None
 
 
 # ---------- Обробка фото ----------
@@ -188,13 +220,16 @@ def free_fix(im):
     Колір речі не «перефарбовує»: підсилення каналів обмежене ±20%."""
     small = im.copy()
     small.thumbnail((400, 400))
-    # баланс білого: середні по каналах серед не надто темних і не пересвічених пікселів
+    # баланс білого лише за майже нейтральними світлими пікселями (білий/сірий фон, підлога, стіна).
+    # Кольорова річ або теплий фон у розрахунок не йдуть, тож кофта не «перефарбовується».
     raw = small.tobytes()
     allpx = [raw[i:i + 3] for i in range(0, len(raw), 3)]
-    px = [p for p in allpx if 30 < sum(p) / 3 < 235] or allpx
-    mean = [sum(p[i] for p in px) / len(px) for i in range(3)]
-    gray = sum(mean) / 3
-    gains = [max(0.8, min(1.2, 1 + 0.7 * (gray / m - 1))) if m else 1 for m in mean]
+    neutral = [p for p in allpx if 90 < sum(p) / 3 < 245 and max(p) - min(p) < 0.12 * max(p)]
+    gains = [1.0, 1.0, 1.0]
+    if len(neutral) > len(allpx) * 0.05:
+        mean = [sum(p[i] for p in neutral) / len(neutral) for i in range(3)]
+        gray = sum(mean) / 3
+        gains = [max(0.92, min(1.08, gray / m)) if m else 1 for m in mean]
     # рівні по яскравості: 0.5% найтемніших → 0, 0.5% найсвітліших → 255
     hist = small.convert("L").histogram()
     total = sum(hist)
@@ -211,7 +246,7 @@ def free_fix(im):
         if acc > total * 0.005:
             hi = i
             break
-    lo, hi = min(lo, 20), max(hi, 190)  # не розтягувати занадто сильно
+    lo, hi = min(lo, 15), max(hi, 225)  # м'яко: не пересвічувати і не змінювати насиченість кольору
     mean_l = ImageStat.Stat(small.convert("L")).mean[0]
     gamma = 1.0
     if mean_l < 110:  # темне фото — підняти середні тони
@@ -231,11 +266,20 @@ def free_fix(im):
     return im.filter(ImageFilter.UnsharpMask(radius=1.6, percent=55, threshold=3))
 
 
+# Свій фон користувача (/fon). Лежить поза папкою фото, тож на GitHub не потрапляє.
+CUSTOM_BG = pathlib.Path.home() / "olx-bg.jpg"
+
+
+def bg_path():
+    return CUSTOM_BG if CUSTOM_BG.exists() else ROOT / "backgrounds" / "beton.png"
+
+
 _bg = None
-def free_bg(im):
-    """Заміна фону через vinted_bg.py, якщо встановлено rembg. Інакше None."""
+def free_bg(im, force=False):
+    """Заміна фону через vinted_bg.py, якщо встановлено rembg. Інакше None.
+    Річ вирізається маскою, її пікселі не перемальовуються; генеративних моделей тут немає."""
     global _bg
-    if not USE_BG:
+    if not USE_BG and not force:
         return None
     if _bg is None:
         try:
@@ -252,7 +296,7 @@ def free_bg(im):
     src, out = tmp / "in.jpg", tmp / "out.jpg"
     src.write_bytes(jpeg(im, 92))
     try:
-        covered = _bg.place(str(src), str(ROOT / "backgrounds" / "beton.png"), str(out))
+        covered = _bg.place(str(src), str(bg_path()), str(out))
     except Exception as e:
         log("vinted_bg:", e)
         return None
@@ -262,10 +306,11 @@ def free_bg(im):
     return Image.open(out).convert("RGB")
 
 
-def process(im):
-    """Безкоштовна обробка без ШІ. Повертає (фото, рушій)."""
+def process(im, with_bg=True):
+    """Безкоштовна обробка без ШІ. Повертає (фото, рушій).
+    Фон міняється лише коли with_bg (перше фото альбому — річ цілком): крупні плани rembg псує."""
     fixed = free_fix(im)
-    bg = free_bg(fixed)
+    bg = free_bg(fixed) if with_bg else None
     return (bg or fixed), ("bg" if bg else "light")
 
 
@@ -307,8 +352,13 @@ def write_text(images, caption, olx):
     olx_txt = "—"
     if olx and olx.get("title"):
         olx_txt = f"{olx['title']}" + (f" ({olx['price']} грн)" if olx.get("price") else "")
+        if olx.get("size"):
+            olx_txt += f"; розмір на {'Shafa' if olx.get('src') == 'shafa' else 'OLX'}: {olx['size']}"
+        if olx.get("desc"):
+            olx_txt += "\nОпис продавця (українською, лише як підказка; бирка на фото важливіша): " + olx["desc"][:900]
     parts = [{"text": TEXT_PROMPT.format(caption=caption or "—", olx=olx_txt)}]
-    for im in images[:5]:
+    for k, im in enumerate(images[:MAX_AI_PHOTOS], 1):
+        parts.append({"text": f"Foto {k}:"})
         small = im.copy()
         small.thumbnail((1024, 1024))
         parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpeg(small, 85)).decode()}})
@@ -413,10 +463,170 @@ def olx_item(text):
     return {"id": oid}
 
 
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36",
+      "Accept-Language": "uk,ru;q=0.8,en;q=0.6"}
+
+
+def http_get(url, timeout=40):
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
+                return r.read()
+        except Exception as e:
+            log("http:", url[:80], e)
+            time.sleep(3 * (attempt + 1))
+    return None
+
+
+def olx_fetch(url):
+    """Фото й дані оголошення OLX: спершу items.json трекера, далі сама сторінка (JSON-LD / og:image)."""
+    info = olx_item(url) or {}
+    info = dict(info, url=info.get("url") or url)
+    photos, desc = [], ""
+    try:
+        items = json.loads((ROOT / "items.json").read_text(encoding="utf-8"))
+        full = next((i for i in items if i.get("id") == info.get("id")), None) or {}
+        photos = list(full.get("photos") or [])
+        info.setdefault("size", full.get("size"))
+    except Exception:
+        pass
+    html = http_get(url)
+    if html:
+        h = html.decode("utf-8", "replace")
+        for blk in re.findall(r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>', h, re.S):
+            try:
+                j = json.loads(blk)
+            except Exception:
+                continue
+            for o in (j if isinstance(j, list) else [j]):
+                if not isinstance(o, dict) or o.get("@type") not in ("Product", "Offer", "IndividualProduct"):
+                    continue
+                img = o.get("image") or []
+                img = [img] if isinstance(img, str) else [x if isinstance(x, str) else x.get("url", "") for x in img]
+                if img and len(img) >= len(photos):
+                    photos = [x for x in img if x]
+                desc = desc or str(o.get("description") or "")
+                info.setdefault("title", o.get("name"))
+                off = o.get("offers") or {}
+                if isinstance(off, dict) and off.get("price") and not info.get("price"):
+                    info["price"] = off.get("price")
+        if not photos:
+            photos = re.findall(r'<meta property="og:image" content="([^"]+)"', h)
+        if not info.get("title"):
+            m = re.search(r'<meta property="og:title" content="([^"]+)"', h)
+            info["title"] = m and m.group(1)
+    # більший розмір фото
+    big = []
+    for u in photos:
+        u = u.replace("{width}x{height}", "1000x1333")
+        u = re.sub(r";s=\d+x\d+", ";s=1000x1333", u)
+        if u not in big:
+            big.append(u)
+    info["desc"] = re.sub(r"\s+", " ", desc).strip()
+    return info, big[:MAX_PHOTOS]
+
+
+def shafa_fetch(url):
+    """Дані оголошення Shafa для текстів: назва, ціна, бренд, розмір, опис продавця. БЕЗ ФОТО.
+    Умови Shafa (§6.2, §3.18) забороняють копіювати їхній вміст і брати фото з інтернету, а Vinted хоче
+    ваші власні фото, тож фото речі ви знімаєте самі — бот лише підставляє факти з оголошення як підказку.
+    Повертає dict або None, якщо сторінка не відкрилась."""
+    html = http_get(url)
+    if not html:
+        return None
+    h = html.decode("utf-8", "replace")
+    meta = lambda prop: (lambda m: m and _unhtml(m.group(1)))(
+        re.search(r'<meta[^>]+(?:property|name)="%s"[^>]+content="([^"]*)"' % re.escape(prop), h))
+    canon = meta("og:url") or url
+    m = re.search(r"/item/(\d+)", canon) or re.search(r"/item/(\d+)", url)
+    info = {"src": "shafa", "id": "shafa-" + m.group(1) if m else None, "url": canon.split("#")[0]}
+    desc = ""
+    for blk in re.findall(r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>', h, re.S):
+        try:
+            j = json.loads(blk)
+        except Exception:
+            continue
+        for o in (j if isinstance(j, list) else [j]):
+            if isinstance(o, dict) and o.get("@type") == "Product":
+                info["title"] = o.get("name")
+                desc = str(o.get("description") or "")
+                b = o.get("brand")
+                info["brand"] = b.get("name") if isinstance(b, dict) else b
+                off = o.get("offers") or {}
+                if isinstance(off, list):
+                    off = off[0] if off else {}
+                if isinstance(off, dict) and off.get("price"):
+                    info["price"] = off.get("price")
+    info["title"] = info.get("title") or re.sub(r"\s*\|\s*Шафа\s*$", "", meta("og:title") or "") or None
+    info["brand"] = info.get("brand") or meta("og:brand")
+    blurb = (meta("description") or "") + " " + (meta("og:description") or "")
+    if not info.get("price"):
+        m = re.search(r"Ціна:\s*([\d\s]+)\s*грн|за\s+([\d\s]+)\s*грн", blurb)
+        if m:
+            info["price"] = re.sub(r"\s", "", m.group(1) or m.group(2))
+    m = re.search(r"Розмір(?:и)?:\s*([^✓,.]+?)(?:\s*✓|,|\.\s|$)", blurb)
+    if m:
+        info["size"] = m.group(1).strip()
+    info["desc"] = re.sub(r"\s+", " ", desc).strip()
+    if not info.get("title"):
+        return None
+    return {k: v for k, v in info.items() if v not in (None, "")}
+
+
+def _unhtml(t):
+    import html as _h
+    return _h.unescape(t or "").strip()
+
+
+SHAFA_PENDING = {}  # останнє посилання Shafa: дані чекають на ваш альбом фото
+
+
+def shafa_job(url):
+    """Посилання Shafa у чат (окремим повідомленням) → назва/ціна/розмір/опис → чекаємо ВАШІ фото цієї речі."""
+    say("Дивлюся оголошення Shafa…")
+    info = shafa_fetch(url)
+    if not info:
+        say("Не вдалося відкрити це оголошення Shafa. Перевірте посилання або спробуйте пізніше.")
+        return
+    SHAFA_PENDING.clear()
+    SHAFA_PENDING.update(info=info, ts=time.time())
+    line = info["title"] + (f" — {info['price']} грн" if info.get("price") else "") + \
+        (f", розмір {info['size']}" if info.get("size") else "")
+    say(f"Shafa: {line}\n\nТепер надішліть СВОЇ фото цієї речі (альбом: першим — річ цілком, останнім — бирка). "
+        "Назву, ціну й опис продавця я підставлю як підказку для тексту Vinted.\n"
+        "Фото з Shafa не беру: їхні правила забороняють копіювати фото, а Vinted знімає оголошення з чужими фото.")
+
+
+def shafa_for(caption):
+    """Дані Shafa для нового альбому: посилання в підписі або надіслане перед цим (до SHAFA_WAIT_SEC)."""
+    m = SHAFA_LINK.search(caption or "")
+    if m:
+        return shafa_fetch(m.group(0))
+    if SHAFA_PENDING and time.time() - SHAFA_PENDING["ts"] < SHAFA_WAIT_SEC:
+        info = SHAFA_PENDING["info"]
+        SHAFA_PENDING.clear()
+        return info
+    return None
+
+
+def olx_job(url):
+    """Посилання OLX у чат → фото з оголошення, тексти, картка (як для своїх фото).
+    Фон не міняється (на фото продавців часто килимки й інші предмети — rembg приймає їх за річ);
+    за бажанням — кнопка «🖼 Замінити фон», скасувати — «↩ Оригінальне фото»."""
+    say("Беру фото й опис з OLX…")
+    info, photos = olx_fetch(url)
+    if not photos:
+        say("Не вдалося взяти фото з цього оголошення (OLX не віддав сторінку). Спробуйте ще раз пізніше.")
+        return
+    handle_group({"photos": [{"url": u, "keep": None} for u in photos], "captions": [url],
+                  "olx_info": info, "bg": AUTO_BG})
+
+
 def new_id():
     return datetime.datetime.now().strftime("p%y%m%d-%H%M%S-") + "".join(random.choices(string.ascii_lowercase, k=3))
 
 
+@locked
 def delete_item(did):
     db = load_db()
     before = len(db["items"])
@@ -429,32 +639,41 @@ def delete_item(did):
     return True
 
 
+@locked
 def expire():
     db = load_db()
     cut = (datetime.datetime.now() - datetime.timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
     old = [i["id"] for i in db["items"] if i.get("created", "")[:10] < cut]
-    if not old:
+    known = {i["id"] for i in db["items"]}
+    # папки без запису в drafts.json — залишки обробки, що впала
+    orphans = [d.name for d in PHOTO_DIR.glob("p*") if d.is_dir() and d.name not in known]
+    if not old and not orphans:
         return
-    for did in old:
+    for did in old + orphans:
         shutil.rmtree(PHOTO_DIR / did, ignore_errors=True)
     db["items"] = [i for i in db["items"] if i["id"] not in old]
     save_db(db)
     publish("photo-drafts", prune=True)
-    log("видалено старі:", old)
+    log("видалено старі:", old, "залишки:", orphans)
 
 
 # ---------- Річ: група фото ----------
 
 def handle_group(group):
     caption = " ".join(c for c in group["captions"] if c).strip()
-    olx = olx_item(caption)
+    olx = group.get("olx_info") or olx_item(caption) or shafa_for(caption)
     did = new_id()
     folder = PHOTO_DIR / did
     folder.mkdir(parents=True)
-    say(f"Отримав {len(group['photos'])} фото, обробляю" + (" і пишу тексти…" if GEMINI_KEY else "…"))
-    photos, notes, previews, seen = [], [], [], []
+    left = WORK.qsize()
+    say(f"Обробляю річ ({len(group['photos'])} фото)" + (f", ще {left} у черзі" if left else "") + "…")
+    notes, got = [], []  # got: (n, im, keep)
     for n, ph in enumerate(group["photos"][:MAX_PHOTOS], 1):
-        data = download(ph["file_id"])
+        try:
+            data = http_get(ph["url"]) if ph.get("url") else download(ph["file_id"])
+        except Exception as e:
+            log("download:", e)
+            data = None
         if not data:
             notes.append(f"фото {n}: не завантажилось")
             continue
@@ -464,37 +683,61 @@ def handle_group(group):
             notes.append(f"фото {n}: не відкривається ({e})")
             continue
         (folder / f"{n}o.jpg").write_bytes(jpeg(im))
-        seen.append(im)
+        got.append((n, im, ph["keep"]))
+    if not got:
+        shutil.rmtree(folder, ignore_errors=True)
+        say("Жодне фото не вдалося обробити.")
+        return
+    # Спершу тексти: Gemini бачить усі фото, сам знаходить бирки й читає з них розмір
+    text, terr = write_text([im for _, im, _ in got], caption, olx)
+    if terr:
+        notes.append("тексти: " + terr)
+    labels = set()
+    if text:
+        for x in text.get("label_photos") or []:
+            try:
+                if 1 <= int(x) <= len(got):
+                    labels.add(got[int(x) - 1][0])
+            except (TypeError, ValueError):
+                pass
+        text.pop("label_photos", None)
+    photos, previews = [], []
+    bg_done = False  # фон — лише на першому обробленому фото (річ цілком)
+    for n, im, keep in got:
         rec = {"orig": f"{did}/{n}o.jpg", "proc": None, "engine": "orig", "w": im.width, "h": im.height}
-        if ph["keep"]:
-            rec["keep"] = ph["keep"]  # бирка/дефект — без обробки
+        if n == got[0][0]:
+            keep = None  # перше фото — завжди річ цілком
+        if keep or n in labels:
+            rec["keep"] = keep or "бирка/деталь"  # без обробки
             previews.append(folder / f"{n}o.jpg")
         else:
-            out, engine = process(im)
+            try:
+                out, engine = process(im, with_bg=(AUTO_BG or group.get("bg")) and not bg_done)
+            except Exception as e:
+                log("process:", e)
+                out, engine = im, "orig"
+            bg_done = True
             (folder / f"{n}p.jpg").write_bytes(jpeg(out))
             rec.update(proc=f"{did}/{n}p.jpg", engine=engine)
             previews.append(folder / f"{n}p.jpg")
         photos.append(rec)
-    if not photos:
-        shutil.rmtree(folder, ignore_errors=True)
-        say("Жодне фото не вдалося обробити.")
-        return
-    # Gemini бачить спершу загальні фото, потім бирки (там бренд, розмір, склад)
-    order = [im for im, p in zip(seen, photos) if not p.get("keep")][:3] + \
-        [im for im, p in zip(seen, photos) if p.get("keep")][:2]
-    text, terr = write_text(order or seen, caption, olx)
-    if terr:
-        notes.append("тексти: " + terr + " (напише задача чернеток)")
-    db = load_db()
-    db["items"].insert(0, {"id": did, "created": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
-                           "caption": caption, "olx": olx, "photos": photos, "text": text})
-    save_db(db)
-    try:
-        publish("photo-drafts")
-    except Exception as e:
-        say(f"Обробив, але не зміг зберегти на GitHub: {e}\nСпробую разом із наступною річчю.")
-        return
-    # результат у чат: альбом оброблених фото (по 10)
+    if olx:
+        olx = {k: v for k, v in olx.items() if k != "desc"}
+    item = {"id": did, "created": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "caption": caption, "olx": olx, "photos": photos, "text": text, "status": "new",
+            "size": (size_from(caption) if not group.get("olx_info") else None) or norm_size((text or {}).get("size"))
+                    or (norm_size(olx.get("size")) if olx and olx.get("src") == "shafa" else None),
+            "gender": gender_from((text or {}).get("gender")), "price": None}
+    with DB_LOCK:
+        db = load_db()
+        db["items"].insert(0, item)
+        save_db(db)
+        try:
+            publish("photo-drafts")
+        except Exception as e:
+            say(f"Обробив, але не зміг зберегти на GitHub: {e}\nСпробую разом із наступною річчю.")
+            return
+    # результат у чат: альбом фото (по 10), потім картка з кнопками
     for i in range(0, len(previews), 10):
         part = previews[i:i + 10]
         if len(part) == 1:
@@ -503,32 +746,391 @@ def handle_group(group):
         media = [{"type": "photo", "media": f"attach://f{k}"} for k in range(len(part))]
         tg("sendMediaGroup", {"chat_id": CHAT, "media": json.dumps(media)},
            {f"f{k}": (f"{k}.jpg", p.read_bytes()) for k, p in enumerate(part)}, timeout=120)
-    title = (olx or {}).get("title") or caption or "без підпису"
-    kept = sum(1 for p in photos if p.get("keep"))
-    msg = f"Готово: «{title}» — {len(photos)} фото" + (f", {kept} без обробки (бирки/дефекти)" if kept else "") + "."
-    if text:
-        msg += f"\n\n{text['title']}\n\n{text['description']}\n\n{text.get('hashtags', '')}"
-        unk = [u for u in (text.get("unknown") or []) if u]
-        if unk:
-            msg += "\n\nНевідомо: " + ", ".join(map(str, unk)) + " — допишіть підписом або в чернетці."
-    msg += "\n\nУ трекері на вкладці «Фото»: «В чернетку Vinted» або «Відмінити»."
+    r = say(card_text(item, notes), reply_markup=card_kb(item))
+    if r:
+        with DB_LOCK:
+            db = load_db()
+            for i in db["items"]:
+                if i["id"] == did:
+                    i["msg"] = r.get("message_id")
+            save_db(db)
+
+
+# ---------- Картка речі в чаті: розмір, стать, ціна → «В чернетку» ----------
+
+SIZES = ["XS", "S", "M", "L", "XL", "XXL"]
+PRICES = [15, 20, 25, 30, 40, 50, 60, 80]
+GENDERS = {"m": "Чоловіче", "w": "Жіноче", "u": "Унісекс"}
+STATUS = {"new": "", "q": "✅ У черзі на чернетку", "cancel": "❌ Відмінено", "draft": "📝 Чернетка створена"}
+AWAIT = {}  # чекаємо текст від користувача: {"id": ..., "field": "size"|"price"}
+
+
+def norm_size(v):
+    v = (str(v or "")).strip().upper().replace("TAGLIA", "").strip()
+    if not v or v in ("NULL", "NONE", "N/A"):
+        return None
+    return v[:12]
+
+
+def size_from(caption):
+    m = re.search(r"(?:^|\s)(XXS|XS|S|M|L|XL|XXL|XXXL|[2-6]XL|\d{2}(?:[.,]5)?)(?=\s|$|[,.;])", caption or "", re.I)
+    return m.group(1).upper() if m else None
+
+
+def gender_from(v):
+    v = (v or "").lower()
+    return "m" if v.startswith("uomo") else "w" if v.startswith("donna") else "u" if v.startswith("unisex") else None
+
+
+def brand_median(brand):
+    """Медіана ваших цін на Vinted по бренду (vinted.json) — підказка для ціни."""
+    if not brand:
+        return None
+    try:
+        vit = json.loads((ROOT / "vinted.json").read_text(encoding="utf-8")).get("items") or []
+    except Exception:
+        return None
+    b = brand.lower()
+    p = sorted(i["price"] for i in vit if b in (i.get("brand") or "").lower() and i.get("price"))
+    if len(p) < 2:
+        return None
+    m = len(p) // 2
+    return p[m] if len(p) % 2 else (p[m - 1] + p[m]) / 2
+
+
+def missing(item):
+    return [n for f, n in (("size", "розмір"), ("gender", "стать"), ("price", "ціну")) if not item.get(f)]
+
+
+def card_text(item, notes=()):
+    t = item.get("text") or {}
+    title = (item.get("olx") or {}).get("title") or item.get("caption") or t.get("title") or "Річ"
+    kept = sum(1 for p in item["photos"] if p.get("keep"))
+    out = [f"«{title}» — {len(item['photos'])} фото" + (f", {kept} без обробки (бирки/деталі)" if kept else "")]
+    if t:
+        out += ["", t.get("title", ""), "", t.get("description", ""), "", t.get("hashtags", "")]
+    out += ["", f"Розмір: {item.get('size') or '—'} · Стать: {GENDERS.get(item.get('gender'), '—')} · "
+                f"Ціна: {'€' + str(item['price']) if item.get('price') else '—'}"]
+    med = brand_median(t.get("brand"))
+    if med and not item.get("price"):
+        out.append(f"Ваша медіана {t.get('brand')} на Vinted: €{med:g}")
+    st = item.get("status", "new")
+    if STATUS.get(st):
+        out += ["", STATUS[st]]
+    elif missing(item):
+        out += ["", "Оберіть " + ", ".join(missing(item)) + ", потім «В чернетку»."]
     if notes:
-        msg += "\n\n" + "\n".join(notes)
-    say(msg[:4000], reply_markup={"inline_keyboard": [[
-        {"text": "Відкрити «Фото» у трекері", "web_app": {"url": APP_URL}}],
-        [{"text": "🗑 Видалити ці фото", "callback_data": f"del:{did}"}]]})
+        out += [""] + list(notes)
+    return "\n".join(out)[:4000]
 
 
-HELP = ("Надішліть альбом фото однієї речі. Підпис — ID або посилання OLX чи короткий опис.\n"
-        "Фото бирки, складу чи дефекту підпишіть «бирка» / «склад» / «дефект» — його не оброблятиму.\n"
-        "Результат з'явиться у трекері на вкладці «Фото».\n\n"
-        "/list — останні речі\n/del <id> — видалити фото речі з GitHub")
+def card_kb(item):
+    did, st = item["id"], item.get("status", "new")
+    if st in ("q", "cancel", "draft"):
+        return {"inline_keyboard": [[{"text": "↺ Змінити", "callback_data": f"s:{did}:new"}],
+                                    [{"text": "🗑 Видалити фото", "callback_data": f"del:{did}"}]]}
+    mark = lambda v, cur: ("✓ " if str(v) == str(cur) else "") + str(v)
+    sz = item.get("size")
+    rows = [[{"text": mark(v, sz), "callback_data": f"f:{did}:size:{v}"} for v in SIZES],
+            [{"text": ("✓ " + sz) if sz and sz not in SIZES else "Інший розмір", "callback_data": f"a:{did}:size"}],
+            [{"text": mark(n, GENDERS.get(item.get("gender"))), "callback_data": f"f:{did}:gender:{k}"}
+             for k, n in GENDERS.items()],
+            [{"text": mark(f"€{v}", f"€{item.get('price')}"), "callback_data": f"f:{did}:price:{v}"} for v in PRICES[:4]],
+            [{"text": mark(f"€{v}", f"€{item.get('price')}"), "callback_data": f"f:{did}:price:{v}"} for v in PRICES[4:]]
+            + [{"text": "Своя ціна", "callback_data": f"a:{did}:price"}],
+            [{"text": "✅ В чернетку", "callback_data": f"s:{did}:q"},
+             {"text": "❌ Відмінити", "callback_data": f"s:{did}:cancel"}],
+            [{"text": "🖼 Замінити фон", "callback_data": f"bg:{did}"},
+             {"text": "↩ Оригінальне фото", "callback_data": f"ub:{did}"}],
+            [{"text": "🗑 Видалити фото", "callback_data": f"del:{did}"}]]
+    return {"inline_keyboard": rows}
+
+
+def apply_size(item):
+    """Додати розмір у назву й опис, якщо Gemini його не знав."""
+    t, sz = item.get("text"), item.get("size")
+    if not t or not sz:
+        return
+    if "taglia" not in t.get("title", "").lower():
+        cand = f"{t['title']} Taglia {sz}"
+        if len(cand) <= 60:
+            t["title"] = cand
+    d = t.get("description", "")
+    d = re.sub(r"[ \t]*[^.\n]*[Tt]aglia non[^.]*\.", "", d).strip()
+    if f"taglia {sz}".lower() not in d.lower():
+        d = (d + f" Taglia {sz}.").strip()
+    t["description"] = d
+
+
+def refresh_card(item, chat_msg_id=None):
+    mid = chat_msg_id or item.get("msg")
+    if mid:
+        tg("editMessageText", {"chat_id": CHAT, "message_id": mid, "text": card_text(item),
+                               "reply_markup": card_kb(item)})
+
+
+@locked
+def on_card(cb):
+    """Натискання кнопок картки. Повертає текст підказки для answerCallbackQuery."""
+    parts = (cb.get("data") or "").split(":")
+    db = load_db()
+    item = next((i for i in db["items"] if i["id"] == (parts[1] if len(parts) > 1 else "")), None)
+    if not item:
+        return "Цієї речі вже немає"
+    mid = (cb.get("message") or {}).get("message_id")
+    item["msg"] = mid or item.get("msg")
+    kind = parts[0]
+    if kind == "f" and len(parts) == 4:
+        field, val = parts[2], parts[3]
+        item[field] = int(val) if field == "price" else val
+        if field == "size":
+            apply_size(item)
+        hint = "Збережено"
+    elif kind == "a" and len(parts) == 3:
+        AWAIT.clear()
+        AWAIT.update(id=item["id"], field=parts[2])
+        say("Напишіть " + ("розмір (наприклад 46, W32 або XL)" if parts[2] == "size" else "ціну в євро, лише число"))
+        return "Чекаю відповідь"
+    elif kind == "s" and len(parts) == 3:
+        if parts[2] == "q" and missing(item):
+            return "Спершу оберіть " + ", ".join(missing(item))
+        item["status"] = parts[2]
+        hint = {"q": "У черзі на чернетку", "cancel": "Відмінено", "new": "Можна змінити"}.get(parts[2], "OK")
+    else:
+        return ""
+    save_db(db)
+    refresh_card(item, mid)
+    if kind == "s":
+        try:
+            publish("photo-drafts")  # черга видна розширенню Vinted і трекеру
+        except Exception as e:
+            log("publish:", e)
+            return "Не вдалося зберегти на GitHub, спробуйте ще раз"
+    return hint
+
+
+@locked
+def on_await_text(text):
+    """Відповідь на «Інший розмір» / «Своя ціна». True — текст використано."""
+    if not AWAIT:
+        return False
+    db = load_db()
+    item = next((i for i in db["items"] if i["id"] == AWAIT.get("id")), None)
+    field = AWAIT.get("field")
+    AWAIT.clear()
+    if not item:
+        return False
+    if field == "price":
+        m = re.search(r"\d+(?:[.,]\d+)?", text)
+        if not m:
+            say("Не бачу числа. Натисніть «Своя ціна» ще раз.")
+            return True
+        item["price"] = round(float(m.group(0).replace(",", ".")))
+    else:
+        item["size"] = norm_size(text)
+        apply_size(item)
+    save_db(db)
+    refresh_card(item)
+    say(f"Записав: {'€' + str(item['price']) if field == 'price' else item['size']}")
+    return True
+
+
+HELP = ("Надішліть альбом фото однієї речі: першим — річ цілком, останнім — бирка з розміром.\n"
+        "Підпис не обов'язковий (можна ID/посилання OLX або розмір). Бирки й деталі я знаходжу сам і не обробляю.\n"
+        "Під результатом — кнопки: розмір, стать, ціна, «В чернетку». Черновик на Vinted заповнює кнопка "
+        "«Із черги» на сторінці vinted.it «Продати» (розширення Chrome).\n\n"
+        "Посилання Shafa (з сайту або «Поділитися» в додатку Shafa): надішліть його, потім свої фото речі — "
+        "назву, ціну й опис з Shafa я підставлю в текст.\n\n"
+        "/collect — як запустити збір OLX\n"
+        "/queue — кнопка «📋 Трекер» під полем вводу (з неї «Надіслати чергу» передає чергу мені)\n"
+        "/list — останні речі\n/del <id> — видалити фото речі з GitHub\n"
+        "/fon — свій фон: надішліть фото фону з підписом /fon. Кнопка «🖼 Замінити фон» під карткою міняє фон на першому фото")
+
+
+# ---------- Збір OLX ----------
+# Пошук іде у вашому браузері (закладка «Збір OLX» на www.olx.ua, collector/bookmarklet.txt):
+# напряму OLX відповідає 403. Закладка кладе olx-found.json у «Завантаження», бот його помічає,
+# зливає в items.json і пушить (collector/collect_run.py), потім пише підсумок.
+
+COLLECT_LOCK = threading.Lock()
+TRACKER_URL = "https://gangbas01.github.io/olx-tracker/"
+COLLECT_HOWTO = ("Збір OLX: на комп'ютері відкрийте www.olx.ua у Chrome і натисніть закладку «Збір OLX» "
+                 "на панелі закладок. Через 3–10 хвилин браузер збереже файл, а я сам додам нові оголошення "
+                 "в трекер і напишу підсумок. Комп'ютер і цей бот мають бути увімкнені.")
+
+
+def _save_job(path):
+    import collect_run  # collector/collect_run.py
+    try:
+        r = collect_run.save(path)
+        path.unlink(missing_ok=True)
+        msg = f"Збір OLX збережено.\n{r['line']}"
+        if r["new"]:
+            msg += "\n\nТрекер оновиться за хвилину-дві (якщо відкритий — закрийте й відкрийте знову)."
+        say(msg, reply_markup={"inline_keyboard": [[{"text": "Відкрити трекер", "web_app": {"url": TRACKER_URL}}]]})
+        log("збір:", r["line"])
+    except Exception as e:
+        log("збір: помилка", e)
+        try:  # перейменувати, щоб не обробляти той самий файл по колу
+            path.rename(path.with_name(time.strftime("olx-zbir-pomylka-%m%d-%H%M%S.json")))
+        except Exception:
+            pass
+        say(f"Збір OLX не вдалося зберегти: {e}"[:4000])
+    finally:
+        COLLECT_LOCK.release()
+
+
+def _sent_job(path):
+    import collect_run
+    try:
+        r = collect_run.save_sent(path)
+        path.unlink(missing_ok=True)
+        msg = f"Черга OLX: надіслано {r['sent']}"
+        if r["skipped"]:
+            msg += f", пропущено {r['skipped']} (знято з OLX)"
+        if r["failed"]:
+            msg += f", не вийшло {r['failed']} — вони лишились у черзі"
+        msg += ".\nУ трекері вони тепер у «Чекаємо» (оновиться за хвилину-дві)."
+        say(msg, reply_markup={"inline_keyboard": [[{"text": "Відкрити трекер", "web_app": {"url": TRACKER_URL}}]]})
+        log("черга:", msg)
+    except Exception as e:
+        log("черга: помилка", e)
+        try:
+            path.rename(path.with_name(time.strftime("olx-sent-pomylka-%m%d-%H%M%S.json")))
+        except Exception:
+            pass
+        say(f"Черга OLX: не вдалося позначити «Надіслано»: {e}"[:4000])
+    finally:
+        COLLECT_LOCK.release()
+
+
+def check_downloads():
+    """Новий файл збору (або відправки черги) в «Завантаженнях» → зберегти у фоні (бот тим часом приймає фото)."""
+    sys.path.insert(0, str(ROOT / "collector"))
+    import collect_run
+    sent = collect_run.pending(collect_run.SENT_PATTERN)
+    if sent:
+        path = sent[0]
+        try:
+            if time.time() - path.stat().st_mtime < 3:
+                return
+        except OSError:
+            return
+        if COLLECT_LOCK.acquire(blocking=False):
+            threading.Thread(target=_sent_job, args=(path,), daemon=True).start()
+        return
+    files = collect_run.pending()
+    if not files:
+        return
+    path = files[0]
+    try:  # браузер ще пише файл?
+        if time.time() - path.stat().st_mtime < 3:
+            return
+    except OSError:
+        return
+    if not COLLECT_LOCK.acquire(blocking=False):
+        return
+    say("Бачу новий збір OLX, додаю в трекер…")
+    threading.Thread(target=_save_job, args=(path,), daemon=True).start()
+
+
+# ---------- Черга «Запит у черзі» → продавцям OLX ----------
+# Трекер, відкритий кнопкою «📋 Трекер» (клавіатура бота), після «Так, надіслати» віддає список ID (web_app_data).
+# Розширення Chrome на www.olx.ua бере чергу з http://127.0.0.1:8737 (collector/olx_queue.py), пише продавцям
+# після «Почати» і повідомляє, кого надіслано; бот записує їх у replies.json → трекер переводить у «Чекаємо».
+
+KB_FLAG = pathlib.Path.home() / ".olx-kb-sent"
+TRACKER_KB = {"keyboard": [[{"text": "📋 Трекер", "web_app": {"url": TRACKER_URL}}]],
+              "resize_keyboard": True, "is_persistent": True}
+
+
+def send_keyboard():
+    say("Кнопка «📋 Трекер» — під полем вводу. Відкривайте трекер нею: тоді «📨 Надіслати чергу» передає чергу мені, "
+        "а www.olx.ua у Chrome сам покаже список (розширення «OLX трекер»), посилання копіювати не треба.",
+        reply_markup=TRACKER_KB)
+    try:
+        KB_FLAG.write_text("1")
+    except OSError:
+        pass
+
+
+def on_web_app_data(data):
+    import olx_queue
+    try:
+        d = json.loads(data)
+        if d.get("rebg"):  # кнопка «🖼 Замінити фон» у трекері
+            WORK.put({"rebg": str(d["rebg"])})
+            say("Міняю фон на першому фото, це до хвилини…")
+            return
+        n = olx_queue.set_queue(d.get("olxq") or [], ROOT)
+    except Exception as e:
+        log("черга: помилка", e)
+        say(f"Черга: не вдалося прийняти список ({e})"[:4000])
+        return
+    if not n:
+        say("Черга: не знайшов цих оголошень у items.json.")
+        return
+    say(f"Черга прийнята: {n}. Відкрийте www.olx.ua у Chrome на цьому комп'ютері — праворуч унизу з'явиться "
+        "список, натисніть «Почати». Продавцям нічого не піде, доки ви не натиснете «Почати».")
+
+
+def flush_sent(result=None):
+    """Записати надіслані в replies.json (через collect_run.save_sent) і написати підсумок."""
+    import collect_run, olx_queue, tempfile
+    with COLLECT_LOCK:
+        pend = olx_queue.take_pending()
+        if not pend:
+            return
+        path = pathlib.Path(tempfile.gettempdir()) / "olx-sent-ext.json"
+        path.write_text(json.dumps({"sent": pend}), encoding="utf-8")
+        try:
+            collect_run.save_sent(path)
+        except Exception as e:
+            log("черга: помилка", e)
+            with olx_queue.LOCK:  # повернути, щоб спробувати пізніше
+                old = olx_queue._read(olx_queue.PENDING_FILE, [])
+                olx_queue._write(olx_queue.PENDING_FILE, old + [p for p in pend if p not in old])
+            say(f"Черга OLX: не вдалося позначити «Надіслано»: {e}"[:4000])
+            return
+    r = result or {}
+    msg = f"Черга OLX: надіслано {len(pend)}"
+    if r.get("skipped"):
+        msg += f", пропущено {len(r['skipped'])} (знято з OLX)"
+    if r.get("failed"):
+        msg += f", не вийшло {len(r['failed'])} — вони лишились у черзі"
+    msg += ".\nУ трекері вони тепер у «Чекаємо» (оновиться за хвилину-дві)."
+    left = len(olx_queue.get_queue().get("items", []))
+    if left and r:
+        msg += f"\nУ черзі ще {left}."
+    say(msg, reply_markup={"inline_keyboard": [[{"text": "Відкрити трекер", "web_app": {"url": TRACKER_URL}}]]})
+    log("черга:", msg)
+
+
+BG_CMD = re.compile(r"\s*/(fon|фон|bg)\b", re.I)
 
 
 def handle_text(text):
     t = text.strip()
-    if t.startswith("/start") or t.startswith("/help"):
+    m = re.match(r"/start\s+bg_([\w-]+)$", t)
+    if m:  # «🖼 Замінити фон» у трекері, відкритому не з кнопки під полем вводу
+        WORK.put({"rebg": m.group(1)})
+        say("Міняю фон на першому фото, це до хвилини…")
+        return None
+    if BG_CMD.match(t):
+        if re.search(r"станд|бетон|default|reset|скин", t, re.I):
+            CUSTOM_BG.unlink(missing_ok=True)
+            say("Повернув стандартний фон (бетон).")
+        else:
+            say("Щоб поставити свій фон: надішліть ОДНЕ фото фону (без речі) з підписом /fon\n"
+                "Зараз фон: " + ("ваш" if CUSTOM_BG.exists() else "стандартний бетон") + ".\n"
+                "Повернути бетон: /fon стандарт")
+    elif t.startswith("/collect") or t == "/start collect" or t.lower() in ("збір", "сбор"):
+        say(COLLECT_HOWTO)
+    elif t.startswith("/queue"):
+        send_keyboard()
+    elif t.startswith("/start") or t.startswith("/help"):
         say(HELP)
+        send_keyboard()
     elif t.startswith("/list"):
         items = load_db()["items"][:15]
         say("\n".join(f"{i['id']} — {((i.get('olx') or {}).get('title') or i.get('caption') or '')[:40]}"
@@ -553,12 +1155,141 @@ def photo_of(msg):
     return None
 
 
+def set_bg(fid):
+    """/fon з фото: зберегти свій фон."""
+    data = download(fid)
+    if not data:
+        say("Не вдалося завантажити фото фону, надішліть ще раз.")
+        return
+    im = load(data)
+    im.thumbnail((2400, 2400))
+    im.save(CUSTOM_BG, "JPEG", quality=92)
+    say("Фон збережено ✅ Щоб поставити його на перше фото речі, натисніть «🖼 Замінити фон» під карткою "
+        "(або в трекері, вкладка «Фото»). Оригінали фото не змінюються.\n"
+        "Найприродніше виходить фон, знятий строго згори, з тієї ж висоти й при тому ж світлі, без сторонніх предметів.\n"
+        "Повернути стандартний бетон: /fon стандарт")
+
+
+def rebg(did):
+    """Кнопка «🖼 Замінити фон»: перше фото речі — на поточний фон."""
+    with DB_LOCK:
+        item = next((i for i in load_db()["items"] if i["id"] == did), None)
+    if not item:
+        say("Цієї речі вже немає.")
+        return
+    k, rec = next(((k, r) for k, r in enumerate(item["photos"]) if not r.get("keep")), (None, None))
+    if rec is None:
+        say("У цієї речі немає фото, де видно річ цілком.")
+        return
+    src = PHOTO_DIR / rec["orig"]
+    if not src.exists():
+        say("Оригінал фото вже видалено з комп'ютера, фон не замінити.")
+        return
+    out = free_bg(free_fix(Image.open(src).convert("RGB")), force=True)
+    if out is None:
+        say("Не вийшло акуратно вирізати річ (або не встановлено rembg). Фото залишив як було.")
+        return
+    name = f"{did}/{pathlib.Path(rec['orig']).stem[:-1]}f{int(time.time()) % 100000}.jpg"
+    (PHOTO_DIR / name).write_bytes(jpeg(out))
+    with DB_LOCK:
+        db = load_db()
+        it = next((i for i in db["items"] if i["id"] == did), None)
+        if not it:
+            return
+        old = it["photos"][k].get("proc")
+        it["photos"][k].update(proc=name, engine="bg")
+        save_db(db)
+        if old and old != name and "f" in pathlib.Path(old).stem:
+            (PHOTO_DIR / old).unlink(missing_ok=True)  # попередня заміна фону
+        publish("photo-drafts")
+    tg("sendPhoto", {"chat_id": CHAT, "caption": "Новий фон на першому фото ✅"},
+       {"photo": ("bg.jpg", (PHOTO_DIR / name).read_bytes())}, timeout=120)
+
+
+def unbg(did):
+    """Кнопка «↩ Оригінальне фото»: перше фото — знову без заміни фону (лише світло)."""
+    with DB_LOCK:
+        db = load_db()
+        item = next((i for i in db["items"] if i["id"] == did), None)
+        if not item:
+            say("Цієї речі вже немає.")
+            return
+        k, rec = next(((k, r) for k, r in enumerate(item["photos"]) if not r.get("keep")), (None, None))
+        if rec is None or rec.get("engine") != "bg":
+            say("На першому фото фон і так оригінальний.")
+            return
+        src = PHOTO_DIR / rec["orig"]
+        if not src.exists():
+            say("Оригінал фото вже видалено з комп'ютера.")
+            return
+        name = f"{did}/{pathlib.Path(rec['orig']).stem[:-1]}p.jpg"
+        out, engine = process(Image.open(src).convert("RGB"), with_bg=False)
+        (PHOTO_DIR / name).write_bytes(jpeg(out))
+        old = rec.get("proc")
+        rec.update(proc=name, engine=engine)
+        save_db(db)
+        if old and old != name:
+            (PHOTO_DIR / old).unlink(missing_ok=True)
+        publish("photo-drafts")
+    tg("sendPhoto", {"chat_id": CHAT, "caption": "Повернув оригінальний фон на першому фото ✅"},
+       {"photo": ("1.jpg", (PHOTO_DIR / name).read_bytes())}, timeout=120)
+
+
+WORK = queue.Queue()  # готові альбоми: обробляються по одному у фоні, бот тим часом приймає нові
+
+
+def worker():
+    while True:
+        g = WORK.get()
+        try:
+            if "rebg" in g:
+                rebg(g["rebg"])
+            elif "unbg" in g:
+                unbg(g["unbg"])
+            elif "olx" in g:
+                olx_job(g["olx"])
+            elif "shafa" in g:
+                shafa_job(g["shafa"])
+            else:
+                handle_group(g)
+        except Exception as e:
+            log("помилка:", e)
+            if "rebg" in g or "unbg" in g:
+                say(f"Не вдалося змінити фон: {e}")
+            else:
+                say(f"Помилка обробки: {e}\nНадішліть цей альбом ще раз.")
+                try:
+                    expire()  # прибрати недороблену папку, щоб вона не потрапила на GitHub
+                except Exception as e2:
+                    log("expire:", e2)
+        finally:
+            WORK.task_done()
+
+
 def main():
     if not TOKEN:
         sys.exit("TG_TOKEN не задано (див. ~/.olx-env)")
     repo_init()
+    tg("setMyCommands", {"commands": [
+        {"command": "collect", "description": "Як запустити збір OLX"},
+        {"command": "queue", "description": "Кнопка «📋 Трекер» для черги продавцям"},
+        {"command": "list", "description": "Останні речі з фото"},
+        {"command": "fon", "description": "Свій фон для фото речей"},
+        {"command": "help", "description": "Як користуватися"}]})
     log("бот запущено;", "тексти Gemini: " + ", ".join(GEM_MODELS) if GEMINI_KEY else "без ключа Gemini — лише фото")
-    offset, group, last_expire = None, None, 0
+    threading.Thread(target=worker, daemon=True).start()
+    sys.path.insert(0, str(ROOT / "collector"))
+    import olx_queue
+    try:
+        olx_queue.serve(lambda r: flush_sent(r))
+        log("черга: розширення може брати її з http://127.0.0.1:%d" % olx_queue.PORT)
+    except OSError as e:
+        log("черга: порт зайнятий —", e)
+    if not KB_FLAG.exists():
+        send_keyboard()
+    # Альбоми, що ще збираються: ключ — media_group_id альбому Telegram (кожен альбом — окрема річ).
+    # Фото без альбому, надіслані підряд з паузою < GROUP_SEC, — одна річ.
+    offset, last_expire, groups, order = None, 0, {}, []
     while True:
         if time.time() - last_expire > 6 * 3600:
             try:
@@ -566,7 +1297,7 @@ def main():
             except Exception as e:
                 log("expire:", e)
             last_expire = time.time()
-        wait = 25 if not group else max(1, int(GROUP_SEC - (time.time() - group["ts"])) + 1)
+        wait = 25 if not groups else max(1, int(min(GROUP_SEC - (time.time() - g["ts"]) for g in groups.values())) + 1)
         q = {"timeout": wait, "allowed_updates": ["message", "callback_query"]}
         if offset:
             q["offset"] = offset
@@ -581,39 +1312,90 @@ def main():
                 if str(cb["from"]["id"]) != CHAT:
                     continue
                 d = cb.get("data") or ""
-                ok = d.startswith("del:") and delete_item(d[4:])
-                tg("answerCallbackQuery", {"callback_query_id": cb["id"],
-                                           "text": "Фото видалено" if ok else "Вже видалено"})
+                if d.startswith("del:"):
+                    hint = "Фото видалено" if delete_item(d[4:]) else "Вже видалено"
+                elif d.startswith("bg:"):
+                    WORK.put({"rebg": d[3:]})
+                    hint = "Міняю фон, це до хвилини…"
+                elif d.startswith("ub:"):
+                    WORK.put({"unbg": d[3:]})
+                    hint = "Повертаю оригінал…"
+                else:
+                    try:
+                        hint = on_card(cb)
+                    except Exception as e:
+                        log("card:", e)
+                        hint = "Помилка, спробуйте ще раз"
+                tg("answerCallbackQuery", {"callback_query_id": cb["id"], "text": hint})
                 continue
             msg = u.get("message") or {}
             if str((msg.get("chat") or {}).get("id")) != CHAT:
                 continue  # бот лише для власника
+            if msg.get("web_app_data"):
+                on_web_app_data(msg["web_app_data"].get("data") or "")
+                continue
             fid = photo_of(msg)
             cap = msg.get("caption") or ""
+            if fid and BG_CMD.match(cap):
+                try:
+                    set_bg(fid)
+                except Exception as e:
+                    log("set_bg:", e)
+                    say(f"Не вдалося зберегти фон: {e}")
+                continue
             if fid:
                 keep = None
                 m = KEEP_RE.search(cap)
                 if m:
                     keep = m.group(0).lower()
-                group = group or {"photos": [], "captions": []}
-                group["photos"].append({"file_id": fid, "keep": keep})
+                key = msg.get("media_group_id") or "solo"
+                if key not in groups:
+                    groups[key] = {"photos": [], "captions": []}
+                    order.append(key)
+                g = groups[key]
+                g["photos"].append({"file_id": fid, "keep": keep})
                 if cap and not keep:
-                    group["captions"].append(cap)
-                group["ts"] = time.time()
+                    g["captions"].append(cap)
+                g["ts"] = time.time()
+                # новий альбом почався — попередні окремі фото вже повна річ
+                if key != "solo" and "solo" in groups:
+                    WORK.put(groups.pop("solo"))
+                    order.remove("solo")
+            elif msg.get("text") and not msg["text"].startswith("/") and on_await_text(msg["text"]):
+                pass
+            elif msg.get("text") and not order and SHAFA_LINK.search(msg["text"]) and not OLX_LINK.search(msg["text"]):
+                WORK.put({"shafa": SHAFA_LINK.search(msg["text"]).group(0)})
+            elif msg.get("text") and not order and OLX_LINK.search(msg["text"]):
+                WORK.put({"olx": OLX_LINK.search(msg["text"]).group(0)})
+                if WORK.qsize() > 1:
+                    say(f"Прийняв посилання, у черзі {WORK.qsize()}.")
             elif msg.get("text"):
                 rest = handle_text(msg["text"])
-                if rest and group:
-                    group["captions"].append(rest)
-                    group["ts"] = time.time()
+                if rest and order:
+                    g = groups[order[-1]]  # текст — підпис до останньої речі
+                    g["captions"].append(rest)
+                    g["ts"] = time.time()
                 elif rest:
                     say("Спершу надішліть фото. /help — як користуватися.")
-        if group and time.time() - group["ts"] >= GROUP_SEC:
-            g, group = group, None
-            try:
-                handle_group(g)
-            except Exception as e:
-                log("помилка:", e)
-                say(f"Помилка обробки: {e}")
+        try:
+            check_downloads()
+        except Exception as e:
+            log("збір:", e)
+        try:  # вкладку OLX закрили посеред черги: надіслане записуємо через 10 хв тиші
+            age = olx_queue.pending_age()
+            if age is not None and age > 600 and not COLLECT_LOCK.locked():
+                threading.Thread(target=flush_sent, daemon=True).start()
+        except Exception as e:
+            log("черга:", e)
+        for key in list(order):
+            g = groups[key]
+            # альбом Telegram приходить за секунди; окремі фото чекаємо GROUP_SEC
+            if time.time() - g["ts"] >= (4 if key != "solo" else GROUP_SEC):
+                WORK.put(groups.pop(key))
+                order.remove(key)
+                n = WORK.qsize()
+                if n > 1:
+                    say(f"Прийняв річ, у черзі {n}. Результати надсилатиму по одній.")
 
 
 def test(src, dst):

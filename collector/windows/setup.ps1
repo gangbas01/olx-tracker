@@ -1,6 +1,6 @@
 ﻿# Фото-бот на комп'ютері Windows. Запуск (PowerShell, без прав адміністратора):
 #   irm https://raw.githubusercontent.com/gangbas01/olx-tracker/main/collector/windows/setup.ps1 -OutFile $env:TEMP\olx-setup.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\olx-setup.ps1
-# Ставить: репозиторій у %USERPROFILE%\olx-tracker, Pillow, ключі в %USERPROFILE%\.olx-env,
+# Ставить: репозиторій у %USERPROFILE%\olx-tracker, Node.js (збір OLX), Pillow, ключі в %USERPROFILE%\.olx-env,
 # автозапуск бота при вході у Windows (Планувальник завдань, прихованим вікном). Лог: %USERPROFILE%\olx-photobot.log
 $ErrorActionPreference = "Stop"
 $env:PYTHONUTF8 = "1"
@@ -16,6 +16,7 @@ function Need($cmd, $winget, $name) {
 }
 Need git "Git.Git" "Git"
 Need py "Python.Python.3.12" "Python"
+Need node "OpenJS.NodeJS.LTS" "Node.js"  # для збору OLX за кнопкою в трекері
 
 if (Test-Path (Join-Path $repo ".git")) { git -C $repo pull -q --ff-only }
 else { git clone -q https://github.com/gangbas01/olx-tracker.git $repo }

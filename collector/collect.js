@@ -67,7 +67,8 @@
     }catch(e){st.errors.push("перевірка: "+e)}
     st.progress="готово";st.done=true;
     /* Повідомлення в Telegram після збору. Токен бота вводиться один раз у браузері і зберігається локально (не в коді). */
-    try{
+    /* із закладки «Збір OLX» підсумок пише фото-бот, тож тут токен не питаємо */
+    if(!window.__olxNoTg)try{
       const CHAT_ID="1028948011";
       let tok="";try{tok=localStorage.getItem("tg_bot_token")||""}catch(e){}
       if(!tok){tok=prompt("Токен бота Telegram (запам'ятається у цьому браузері):")||"";try{if(tok)localStorage.setItem("tg_bot_token",tok)}catch(e){}}
