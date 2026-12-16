@@ -122,18 +122,18 @@ function sizesOf(s){const t=" "+String(s||"").toUpperCase().replace(/[ХX]{1}(?=
   (t.match(/(?<!\d)(3[6-9]|4[0-6])(?:[.,]5)?(?!\d)/g)||[]).forEach(x=>out.add(x.replace(/[.,]5/,"")));
   return [...out]}
 /* Ціни: курс, доставка, наценка. Спільні для міні-застосунку (ціна для Vinted, калькулятор торгу) і збирача (сповіщення про вигідні знахідки).
-   Курс НБУ на 2.12.2026: $1 = 45,12 грн, €1 = 49,25 грн. npUah — середня доставка Новою поштою до себе на одну річ. */
-const PRICE_CFG={uahPerUsd:45.12,eurPerUsd:0.916,npUah:220,bargainPct:{jacket:20},bargainDefaultPct:15,usdPerKg:11.5,safetyG:150,defaultG:400,defaultMarkup:10,
-  markupUsd:{jacket:15,tshirt:7,sweater:10,jeans:8,shoes:15}};
+   Усе рахується в євро. Курс НБУ на 2.12.2026: €1 = 49,25 грн. npUah — середня доставка Новою поштою до себе на одну річ. */
+const PRICE_CFG={uahPerEur:49.25,npUah:220,bargainPct:{jacket:20},bargainDefaultPct:15,eurPerKg:11.5,safetyG:150,defaultG:400,defaultMarkup:10,
+  markupEur:{jacket:15,tshirt:7,sweater:10,jeans:8,shoes:15}};
 /* Скільки можна заплатити на OLX (₴), щоб при продажу на Vinted за saleEur лишилась ваша наценка.
    Обернений розрахунок до ціни для Vinted: (собівартість + доставка + наценка) × (1 + запас на торг). */
 function maxBuyUah(saleEur,cat,weightG){const c=PRICE_CFG;
-  const saleUsd=saleEur/c.eurPerUsd,bargain=(c.bargainPct[cat]??c.bargainDefaultPct)/100;
-  const shipUsd=(((weightG||c.defaultG)+c.safetyG)/1000)*c.usdPerKg,markup=c.markupUsd[cat]??c.defaultMarkup;
-  return Math.floor((saleUsd/(1+bargain)-shipUsd-markup)*c.uahPerUsd-c.npUah)}
+  const bargain=(c.bargainPct[cat]??c.bargainDefaultPct)/100;
+  const shipEur=(((weightG||c.defaultG)+c.safetyG)/1000)*c.eurPerKg,markup=c.markupEur[cat]??c.defaultMarkup;
+  return Math.floor((saleEur/(1+bargain)-shipEur-markup)*c.uahPerEur-c.npUah)}
 /* Очікуваний заробіток (€): продаж за saleEur мінус покупка, доставка до себе і в Італію. Без запасу на торг. */
 function profitEur(priceUah,saleEur,weightG){const c=PRICE_CFG;
-  const costEur=(priceUah+c.npUah)/c.uahPerUsd*c.eurPerUsd,shipEur=(((weightG||c.defaultG)+c.safetyG)/1000)*c.usdPerKg*c.eurPerUsd;
+  const costEur=(priceUah+c.npUah)/c.uahPerEur,shipEur=(((weightG||c.defaultG)+c.safetyG)/1000)*c.eurPerKg;
   return saleEur-costEur-shipEur}
 /* Медіана ваших цін на Vinted по бренду (vinted.json) — орієнтир, за скільки річ реально виставляється. null, якщо даних менше 2. */
 function vintedMedian(vitems,brandId){const p=(vitems||[]).filter(v=>brandByTitle(v.brand||"")===brandId&&v.price>0).map(v=>v.price).sort((a,b)=>a-b);
