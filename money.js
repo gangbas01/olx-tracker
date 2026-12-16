@@ -56,14 +56,25 @@
   const save=r=>{store.set("m_"+r.id,JSON.stringify(r))};
   const saveIdx=()=>store.set("m_idx",JSON.stringify(idx));
   function parse(s){try{const o=JSON.parse(s);return o&&o.id?o:null}catch(e){return null}}
+  /* записи з фото-бота (/vaga): money.json у гілці photo-drafts. Відхилені — у CloudStorage "m_skip" */
+  let inbox=[],skip=[];
+  async function loadInbox(){
+    const API="https://api.github.com/repos/gangbas01/olx-tracker/contents/money.json?ref=photo-drafts";
+    let d=null;
+    try{const r=await fetch(API,{headers:{Accept:"application/vnd.github.raw+json"}});if(r.ok)d=await r.json()}catch(e){}
+    if(!d)try{const r=await fetch("https://raw.githubusercontent.com/gangbas01/olx-tracker/photo-drafts/money.json?"+Date.now());if(r.ok)d=await r.json()}catch(e){}
+    inbox=(d&&d.items)||[];render();
+  }
+  const pending=()=>inbox.filter(i=>!skip.includes(i.id)&&!recs.some(r=>r.bid===i.id));
   async function load(){
     loaded=true;
-    const a=await store.getAll(["m_idx","m_cfg"]);
+    const a=await store.getAll(["m_idx","m_cfg","m_skip"]);
+    try{skip=JSON.parse(a.m_skip||"[]")}catch(e){skip=[]}
     try{idx=JSON.parse(a.m_idx||"[]")}catch(e){idx=[]}
     try{Object.assign(CFG,JSON.parse(a.m_cfg||"{}"))}catch(e){}
     const m=await store.getAll(idx.map(i=>"m_"+i));
     recs=idx.map(i=>parse(m["m_"+i])).filter(Boolean);
-    render();loadRate();
+    render();loadRate();loadInbox();
   }
 
   /* фото → вага через Gemini (той самий ключ, що й для описів). Якщо на фото ваги — читає число з табло,
@@ -107,6 +118,9 @@
     mwrap.hidden=false;if(!loaded)load();else render();
   }
   bM.onclick=enter;
+  /* відкрити одразу «Гроші»: ?tab=money (кнопка в чаті бота) або t.me/<бот>?startapp=money */
+  const sp=(typeof tg!=="undefined"&&tg&&tg.initDataUnsafe&&tg.initDataUnsafe.start_param)||"";
+  if(new URLSearchParams(location.search).get("tab")==="money"||sp==="money")setTimeout(enter,0);
   others.forEach((b,i)=>b.addEventListener("click",()=>{
     if(mwrap.hidden)return;
     mwrap.hidden=true;bM.classList.remove("on");
@@ -260,6 +274,16 @@
     const sb=el("button","btn g","⚙️");sb.type="button";sb.title="Налаштування";sb.onclick=()=>{showCfg=!showCfg;render()};
     add.append(nb,tb,sb);mwrap.append(add,pick);
     if(showCfg)mwrap.append(cfgForm());
+    const pd=pending();
+    if(pd.length){const bx=el("div","mtile mtop");bx.append(el("div","tags","З бота (/vaga): "+pd.length));
+      pd.forEach(i=>{const x=el("div"),act=el("span","mact");
+        x.append(el("span",null,(i.t||"Річ")+" · "+i.g+" г"+(i.src==="ai"?" (оцінка)":"")+(i.b?" · "+i.b+" ₴":"")));
+        const ad=el("button","btn","Додати");ad.type="button";
+        ad.onclick=()=>{editing=blank({bid:i.id,oid:i.oid||undefined,t:i.t||"",b:i.b||"",w:i.g,ws:i.src||"hand",bd:i.ts||Date.now()});render()};
+        const no=el("button","btn g","✕");no.type="button";no.title="Прибрати";
+        no.onclick=()=>{skip=[i.id,...skip].slice(0,200);store.set("m_skip",JSON.stringify(skip));render()};
+        act.append(ad,no);x.append(act);bx.append(x)});
+      mwrap.append(bx)}
     if(editing){const isNew=!recs.includes(editing);mwrap.append(form(editing,isNew))}
     /* фільтри + список */
     const ch=el("div","chips");
@@ -282,6 +306,6 @@
    +".mcalc{display:grid;gap:3px;border-top:1px solid var(--line);padding-top:8px}.mcalc div,.mtop div{display:flex;justify-content:space-between;gap:8px}"
    +".mchart{display:flex;gap:6px;align-items:flex-end;margin:0 0 10px;padding:8px 10px;background:var(--surface);border:1px solid var(--line);border-radius:12px}"
    +".mcol{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px}.mbar{width:70%;background:var(--st-yes);border-radius:4px 4px 0 0}.mbar.neg{background:var(--st-no)}"
-   +".mtop{margin:0 0 10px;display:grid;gap:4px}.mrate{margin:0 0 4px}";
+   +".mtop{margin:0 0 10px;display:grid;gap:4px}.mtop div{align-items:center}.mact{display:flex;gap:6px;flex:none}.mact .btn{padding:6px 10px}.mrate{margin:0 0 4px}";
   document.head.append(css);
 })();
