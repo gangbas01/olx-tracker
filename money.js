@@ -359,6 +359,17 @@
     for(const [k,n] of [["open","Активні"],["done","Гроші прийшли"],["off","Пауза / ✖"],["all","Усі"]])
       seg.append(btn(n+" "+recs.filter(GRP[k]).length,filt===k?"on":"",()=>{filt=k;render()}));
     mwrap.append(seg);
+    /* очікуваний баланс вкладки: продані — фактично; непродані — за ціною продажу, а якщо її ще немає — за ціною для +goal%.
+       «Не відбулось» — 0. Пауза рахується тут, але не в загальному активі зверху. */
+    {const inTab=recs.filter(GRP[filt]||GRP.open).filter(r=>stOf(r)!=="fail");
+      const expRev=r=>sold(r)||+r.p>0?(+r.p||0)-(+r.f||0):goalPrice(r)-(+r.f||0);
+      const rev=inTab.reduce((a,r)=>a+expRev(r),0),prof=inTab.reduce((a,r)=>a+expRev(r)-costEur(r),0);
+      const guess=inTab.filter(r=>!sold(r)&&!(+r.p>0)).length,paused=inTab.filter(r=>off(r)).length;
+      const bx=el("div","mexp");
+      bx.append(el("div","tags","Очікуваний баланс"),el("div","mev "+(prof>=0?"ok":"bad"),sgn(prof)),
+        el("div","tags","Отримаєте "+eur0(rev)+" за "+inTab.length+" шт"+(guess?" · "+guess+" шт за ціною для +"+CFG.goal+"%":"")));
+      if(paused)bx.append(el("div","tags mowed","Враховано "+paused+" шт на паузі / в очікуванні — у загальний актив не входять"));
+      if(inTab.length)mwrap.append(bx)}
     const list=recs.filter(GRP[filt]||GRP.open).sort((a,b)=>(b.sd||b.bd||0)-(a.sd||a.bd||0));
     const l=el("div","mlist");
     l.append(...(list.length?list.map(row):[el("div","empty",recs.length?"Тут порожньо":"Записів ще немає. Натисніть «📷 Додати з фото».")]));
@@ -411,6 +422,7 @@
 .mstat{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 12px}.mstat .chip{min-height:36px!important}.mstat .chip.on{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
 .mst{font-size:11px;font-weight:700;margin:1px 0}.st-wait{color:var(--muted)}.st-bought{color:var(--st-reply)}.st-sold{color:var(--st-wait)}.st-paid{color:var(--st-yes)}.st-fail{color:var(--st-no)}.st-pause{color:var(--muted)}
 .mrow.moff{opacity:.55}.mowed{color:var(--st-wait)!important;margin-top:2px}
+.mexp{background:var(--surface);border:1px dashed var(--line);border-radius:12px;padding:8px 12px;margin-bottom:8px}.mev{font-size:20px;font-weight:800}
 .mkv{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:3px 0}
 body.msheet-on{overflow:hidden}
 .msheet{position:fixed;inset:0;z-index:50;background:var(--bg);overflow-y:auto;padding:10px 14px 90px;-webkit-overflow-scrolling:touch}
