@@ -711,27 +711,32 @@ def money_add(rec):
         db = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         db = {"items": []}
-    db["items"] = ([rec] + db.get("items", []))[:100]
+    items = [rec] + db.get("items", [])
+    for old in items[100:]:  # старі записи — разом із фото
+        if old.get("ph"):
+            (PHOTO_DIR / old["ph"]).unlink(missing_ok=True)
+    db["items"] = items[:100]
     db["updated"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     path.write_text(json.dumps(db, ensure_ascii=False, indent=1), encoding="utf-8")
-    publish("photo-drafts")
+    publish("photo-drafts", prune=len(items) > 100)
 
 
 def weight_job(fid, cap):
     """Фото речі (на вагах) → вага → запис у money.json для вкладки «Гроші»."""
     grams, price, olx, title = parse_weight_caption(cap)
-    src, item = "hand", ""
-    if not grams:
-        if not GEMINI_KEY:
-            say("Щоб читати вагу з фото, потрібен GEMINI_API_KEY у ~/.olx-env. "
-                "Або напишіть вагу в підписі: /vaga 850 г")
-            return
+    src, item, im = "hand", "", None
+    if fid:
         data = download(fid)
         if not data:
             say("Не вдалося завантажити фото, надішліть ще раз.")
             return
         im = load(data)
         im.thumbnail((1280, 1280))
+    if not grams:
+        if not GEMINI_KEY:
+            say("Щоб читати вагу з фото, потрібен GEMINI_API_KEY у ~/.olx-env. "
+                "Або напишіть вагу в підписі: /vaga 850 г")
+            return
         raw = gem_call([{"text": WEIGHT_PROMPT},
                         {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpeg(im, 85)).decode()}}])
         try:
@@ -751,6 +756,13 @@ def weight_job(fid, cap):
     price = price or (int(float(olx["price"])) if str(olx.get("price") or "").replace(".", "").isdigit() else None)
     rec = {"id": "w" + datetime.datetime.now().strftime("%y%m%d%H%M%S"), "ts": int(time.time() * 1000),
            "t": name[:80], "g": grams, "src": src, "b": price, "oid": olx.get("id")}
+    if im is not None:  # фото для картки у вкладці «Гроші» (мініатюру трекер робить сам)
+        with DB_LOCK:
+            (PHOTO_DIR / "money").mkdir(exist_ok=True)
+            small = im.copy()
+            small.thumbnail((480, 480))
+            (PHOTO_DIR / "money" / f"{rec['id']}.jpg").write_bytes(jpeg(small, 80))
+        rec["ph"] = f"money/{rec['id']}.jpg"
     money_add({k: v for k, v in rec.items() if v not in (None, "")})
     ship = (grams + PACK_G) / 1000 * EUR_PER_KG
     how = {"scale": "з ваг на фото", "ai": "оцінка за фото, перевірте", "hand": "з підпису"}[src]
