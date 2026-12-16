@@ -17,11 +17,11 @@
   let recs=[],idx=[],loaded=false,filt="all",month=new Date().toISOString().slice(0,7),olx=null;
 
   /* налаштування: тариф Віталія €/кг, запас на пакування, цільова маржа (для підказки ціни) */
-  const CFG={k:11.5,pk:150,goal:30};
+  const CFG={k:(typeof PRICE_CFG!=="undefined"&&PRICE_CFG.eurPerKg)||11.5,pk:(typeof PRICE_CFG!=="undefined"&&PRICE_CFG.safetyG)||150,goal:30};
   const saveCfg=()=>store.set("m_cfg",JSON.stringify(CFG));
 
   /* курс НБУ: € за 1 ₴. Кеш на день у localStorage; запасний варіант — курс з rules.js */
-  const fbRate=()=>{try{return PRICE_CFG.eurPerUsd/PRICE_CFG.uahPerUsd}catch(e){return 0.0203}};
+  const fbRate=()=>{try{const c=PRICE_CFG;const v=c.uahPerEur?1/c.uahPerEur:c.eurPerUsd/c.uahPerUsd;return v>0?v:0.0203}catch(e){return 0.0203}};
   let RATE={v:fbRate(),d:"",src:"rules"};
   try{const c=JSON.parse(localStorage.getItem("m_rate")||"null");if(c&&c.v>0)RATE=c}catch(e){}
   const today=()=>new Date().toISOString().slice(0,10);
