@@ -122,23 +122,45 @@ function sizesOf(s){const t=" "+String(s||"").toUpperCase().replace(/[ХX]{1}(?=
   (t.match(/(?<!\d)(3[6-9]|4[0-6])(?:[.,]5)?(?!\d)/g)||[]).forEach(x=>out.add(x.replace(/[.,]5/,"")));
   return [...out]}
 /* Ціни: курс, доставка, наценка. Спільні для міні-застосунку (ціна для Vinted, калькулятор торгу) і збирача (сповіщення про вигідні знахідки).
-   Курс НБУ на 2.12.2026: $1 = 45,12 грн, €1 = 49,25 грн. npUah — середня доставка Новою поштою до себе на одну річ. */
-const PRICE_CFG={uahPerUsd:45.12,eurPerUsd:0.916,npUah:220,bargainPct:{jacket:20},bargainDefaultPct:15,usdPerKg:11.5,safetyG:150,defaultG:400,defaultMarkup:10,
-  markupUsd:{jacket:15,tshirt:7,sweater:10,jeans:8,shoes:15}};
+   Усе рахується в євро. Курс НБУ на 2.12.2026: €1 = 49,25 грн. npUah — середня доставка Новою поштою до себе на одну річ. */
+const PRICE_CFG={uahPerEur:49.25,npUah:220,bargainPct:{jacket:20},bargainDefaultPct:15,eurPerKg:11.5,safetyG:150,defaultG:400,defaultMarkup:10,
+  markupEur:{jacket:15,tshirt:7,sweater:10,jeans:8,shoes:15}};
 /* Скільки можна заплатити на OLX (₴), щоб при продажу на Vinted за saleEur лишилась ваша наценка.
    Обернений розрахунок до ціни для Vinted: (собівартість + доставка + наценка) × (1 + запас на торг). */
 function maxBuyUah(saleEur,cat,weightG){const c=PRICE_CFG;
-  const saleUsd=saleEur/c.eurPerUsd,bargain=(c.bargainPct[cat]??c.bargainDefaultPct)/100;
-  const shipUsd=(((weightG||c.defaultG)+c.safetyG)/1000)*c.usdPerKg,markup=c.markupUsd[cat]??c.defaultMarkup;
-  return Math.floor((saleUsd/(1+bargain)-shipUsd-markup)*c.uahPerUsd-c.npUah)}
+  const bargain=(c.bargainPct[cat]??c.bargainDefaultPct)/100;
+  const shipEur=(((weightG||c.defaultG)+c.safetyG)/1000)*c.eurPerKg,markup=c.markupEur[cat]??c.defaultMarkup;
+  return Math.floor((saleEur/(1+bargain)-shipEur-markup)*c.uahPerEur-c.npUah)}
 /* Очікуваний заробіток (€): продаж за saleEur мінус покупка, доставка до себе і в Італію. Без запасу на торг. */
 function profitEur(priceUah,saleEur,weightG){const c=PRICE_CFG;
-  const costEur=(priceUah+c.npUah)/c.uahPerUsd*c.eurPerUsd,shipEur=(((weightG||c.defaultG)+c.safetyG)/1000)*c.usdPerKg*c.eurPerUsd;
+  const costEur=(priceUah+c.npUah)/c.uahPerEur,shipEur=(((weightG||c.defaultG)+c.safetyG)/1000)*c.eurPerKg;
   return saleEur-costEur-shipEur}
 /* Медіана ваших цін на Vinted по бренду (vinted.json) — орієнтир, за скільки річ реально виставляється. null, якщо даних менше 2. */
 function vintedMedian(vitems,brandId){const p=(vitems||[]).filter(v=>brandByTitle(v.brand||"")===brandId&&v.price>0).map(v=>v.price).sort((a,b)=>a-b);
   if(p.length<2)return null;const m=p.length>>1;return p.length%2?p[m]:(p[m-1]+p[m])/2}
-if(typeof module!=="undefined")module.exports={PRICE_CFG,maxBuyUah,profitEur,vintedMedian,KW,BRANDS,norm,nq,wre,fits,variantOf,badSize,brandOf,brandByTitle,sizesOf};
+/* Ринкові ціни на Vinted (€) за відкритими джерелами, без скрейпінгу Vinted. Зібрано 2026-12-07.
+   kind: "ask" — ціни в оголошеннях (медіана), "sold" — ціни продажів. Відкритих даних саме про продажі немає, тому майже скрізь "ask":
+   реальні продажі зазвичай нижчі за ціну в оголошенні (торг). Це орієнтир, а не точна ціна.
+   eur — типова (медіана), lo–hi — середня половина оголошень або діапазон; what — до якого товару відноситься; n — розмір вибірки.
+   Бренди без запису (haglofs, ortovox, prada, rab, peak, icebreaker, dale, barbour, mammut, norrona, ysl, montbell, dynafit, salewa)
+   у відкритих агрегаторах не знайдені — для них використовується ваша медіана з vinted.json (vintedMedian) або ручна ціна. */
+const MARKET_SRC={
+ snypd:{name:"snypd.store/vinted-prices",url:"https://www.snypd.store/vinted-prices",date:"2026-09-28",note:"14 днів до 28.09.2026, сторінку оновлено 07.12.2026"},
+ resaleiq:{name:"resaleiq.dev/data",url:"https://resaleiq.dev/data",date:"2026-12-07",note:"середня ціна оголошень за тиждень до 07.12.2026"},
+ vintanalytics:{name:"vintanalytics.com",url:"https://vintanalytics.com/vinted-resale-report-2026/",date:"2026-12-07",note:"типова = медіана ціни оголошень за 30 днів"}};
+const MARKET_PRICES={
+ patagonia:[{what:"флісова кофта",eur:50,lo:39,hi:70,kind:"ask",n:1977,src:"snypd"},{what:"усі товари (середня)",eur:52,kind:"ask",n:192,src:"resaleiq"}],
+ stone:[{what:"светр (jumper)",eur:75,lo:50,hi:100,kind:"ask",n:1200,src:"snypd"},{what:"усі товари (середня)",eur:77,kind:"ask",n:393,src:"resaleiq"}],
+ arcteryx:[{what:"куртка Beta",eur:299,lo:212,hi:350,kind:"ask",n:83,src:"snypd",weak:true}],
+ tnf:[{what:"куртка Nuptse",eur:90,lo:65,hi:136,kind:"ask",n:1153,src:"snypd"},{what:"усі товари (типова)",lo:20,hi:70,kind:"ask",src:"vintanalytics"}],
+ ralph:[{what:"quarter zip",eur:48,lo:40,hi:59,kind:"ask",n:106,src:"snypd"},{what:"усі товари (типова)",lo:20,hi:55,kind:"ask",src:"vintanalytics"}],
+ levis:[{what:"усі товари (типова)",lo:14,hi:30,kind:"ask",src:"vintanalytics"}],
+ margiela:[{what:"усі товари (кросівки, худі, куртки; середня)",eur:180,kind:"ask",n:314,src:"resaleiq"}],
+ balenciaga:[{what:"усі товари (сумки, кросівки; середня)",eur:358,kind:"ask",n:151,src:"resaleiq"}],
+ fredperry:[{what:"усі товари (середня)",eur:31,kind:"ask",n:11,src:"resaleiq",weak:true}]};
+/* Ринкова ціна для бренду: перший запис з eur (або null). */
+function marketPrice(brandId){const a=(MARKET_PRICES[brandId]||[]).find(x=>x.eur>0);return a?Object.assign({},a,{src:MARKET_SRC[a.src]}):null}
+if(typeof module!=="undefined")module.exports={MARKET_PRICES,MARKET_SRC,marketPrice,PRICE_CFG,maxBuyUah,profitEur,vintedMedian,KW,BRANDS,norm,nq,wre,fits,variantOf,badSize,brandOf,brandByTitle,sizesOf};
 
 /* Слова для описания и хэштеги Vinted (итальянский). Бренд, тип вещи и размер берутся из самого объявления. */
 const TITLE_TRIGGERS=["vintage","archivio","Y2K","anni 2000","old money","U2K","archive",

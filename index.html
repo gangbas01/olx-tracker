@@ -235,17 +235,17 @@ async function imgB64(url){try{const r=await fetchT(url,{mode:"cors"},15000);if(
 /* Розрахунок ціни для Vinted: собівартість (OLX, грн → $) + доставка (вага × $/кг, з запасом) + фіксована наценка на категорію. Курси і суми можна змінити тут. */
 /* PRICE_CFG (курс, доставка, наценка) — у rules.js, спільний зі збирачем. */
 function priceCalc(it,weightG){
-  const costUsd=((it.price||0)+PRICE_CFG.npUah)/PRICE_CFG.uahPerUsd;
-  const shipUsd=((weightG+PRICE_CFG.safetyG)/1000)*PRICE_CFG.usdPerKg;
-  const markup=PRICE_CFG.markupUsd[catOf(it)]??PRICE_CFG.defaultMarkup;
+  const costEur=((it.price||0)+PRICE_CFG.npUah)/PRICE_CFG.uahPerEur;
+  const shipEur=((weightG+PRICE_CFG.safetyG)/1000)*PRICE_CFG.eurPerKg;
+  const markup=PRICE_CFG.markupEur[catOf(it)]??PRICE_CFG.defaultMarkup;
   const bargain=(PRICE_CFG.bargainPct[catOf(it)]??PRICE_CFG.bargainDefaultPct)/100; /* запас на торг: куртки 20%, решта 15% */
-  const totalUsd=(costUsd+shipUsd+markup)*(1+bargain);
-  return {costUsd,shipUsd,markup,totalUsd,totalEur:totalUsd*PRICE_CFG.eurPerUsd}}
+  const totalEur=(costEur+shipEur+markup)*(1+bargain);
+  return {costEur,shipEur,markup,totalEur}}
 function calcText(it){
   let w=0;try{w=+localStorage.getItem("w_"+it.id)||0}catch(e){}
   const weightG=w||PRICE_CFG.defaultG;
   const c=priceCalc(it,weightG);
-  return "Ціна для Vinted: $"+c.totalUsd.toFixed(0)+" (≈ €"+c.totalEur.toFixed(0)+"). Собівартість $"+c.costUsd.toFixed(1)+" (OLX + доставка до себе "+PRICE_CFG.npUah+" грн) + доставка в Італію $"+c.shipUsd.toFixed(1)+" + запас на торг "+Math.round(((PRICE_CFG.bargainPct[catOf(it)]??PRICE_CFG.bargainDefaultPct))*1)+"% (вага "+(w?"за фото ":"за замовчуванням ")+weightG+" г + "+PRICE_CFG.safetyG+" г запасу) + твоя наценка $"+c.markup}
+  return "Ціна для Vinted: €"+c.totalEur.toFixed(0)+". Собівартість €"+c.costEur.toFixed(1)+" (OLX + доставка до себе "+PRICE_CFG.npUah+" грн) + доставка в Італію €"+c.shipEur.toFixed(1)+" + запас на торг "+Math.round(((PRICE_CFG.bargainPct[catOf(it)]??PRICE_CFG.bargainDefaultPct))*1)+"% (вага "+(w?"за фото ":"за замовчуванням ")+weightG+" г + "+PRICE_CFG.safetyG+" г запасу) + твоя наценка €"+c.markup}
 /* Опис італійською через Gemini. Ключ зберігається лише в цьому браузері, у коді його немає. */
 async function genDesc(it){
   const key=gemKey();if(!key)throw new Error("немає ключа Gemini у фільтрах");
@@ -291,15 +291,15 @@ function calcBox(it){
   const weightG=w||PRICE_CFG.defaultG;
   const c=priceCalc(it,weightG);
   const bp=PRICE_CFG.bargainPct[catOf(it)]??PRICE_CFG.bargainDefaultPct;
-  const E=v=>"€"+(v*PRICE_CFG.eurPerUsd).toFixed(1); /* усе в євро */
+  const E=v=>"€"+v.toFixed(1); /* усе в євро */
   const d=h("details","calc");
   d.append(h("summary",null,"Ціна для Vinted: €"+c.totalEur.toFixed(0)));
   const t=h("table");
-  [["Собівартість (OLX + доставка до себе "+PRICE_CFG.npUah+" грн)",E(c.costUsd)],
-   ["Доставка в Італію ("+(w?"оцінка ":"за замовчуванням ")+weightG+" г + "+PRICE_CFG.safetyG+" г)",E(c.shipUsd)],
+  [["Собівартість (OLX + доставка до себе "+PRICE_CFG.npUah+" грн)",E(c.costEur)],
+   ["Доставка в Італію ("+(w?"оцінка ":"за замовчуванням ")+weightG+" г + "+PRICE_CFG.safetyG+" г)",E(c.shipEur)],
    ["Твоя наценка",E(c.markup)],
-   ["Запас на торг "+bp+"%","+"+E(c.totalUsd-(c.costUsd+c.shipUsd+c.markup))],
-   ["Разом",E(c.totalUsd)]]
+   ["Запас на торг "+bp+"%","+"+E(c.totalEur-(c.costEur+c.shipEur+c.markup))],
+   ["Разом",E(c.totalEur)]]
   .forEach(([a,b])=>{const tr=h("tr");tr.append(h("td",null,a),h("td",null,b));t.append(tr)});
   d.append(t);return d}
 function photoPack(it){
@@ -345,7 +345,12 @@ let VITEMS=[];
 const wOf=it=>{try{return +localStorage.getItem("w_"+it.id)||0}catch(e){return 0}};
 /* Ціна продажу для торгу: вписана вручну, інакше рекомендована ціна для Vinted (як у «Ціна для Vinted»). */
 function saleOf(it){let v=0;try{v=+localStorage.getItem("sp_"+it.id)||0}catch(e){}
-  return v?{eur:v,src:"ваша ціна"}:{eur:priceCalc(it,wOf(it)||PRICE_CFG.defaultG).totalEur,src:"рекомендована ціна"}}
+  if(v)return {eur:v,src:"ваша ціна"};
+  /* Рекомендована ціна не рахується без ціни на OLX — тоді запасне джерело: ринкова ціна оголошень з відкритих агрегаторів (rules.js), якщо для бренду є. */
+  if(it.price>0)return {eur:priceCalc(it,wOf(it)||PRICE_CFG.defaultG).totalEur,src:"рекомендована ціна"};
+  const mp=marketPrice(brandOf(it));
+  if(mp)return {eur:mp.eur,src:"ринкова ціна оголошень, не продажів",market:mp};
+  return {eur:priceCalc(it,wOf(it)||PRICE_CFG.defaultG).totalEur,src:"рекомендована ціна"}}
 const r50=x=>Math.floor(x/50)*50;
 function torgBox(it){
   const d=h("details","torg"),sm=h("summary"),box=h("div","in");d.append(sm,box);
@@ -363,6 +368,9 @@ function torgBox(it){
     else if(mx>=p*0.6){offer=r50(mx);verdict=h("div",null,"Дорожче за максимум на "+(p-mx).toLocaleString("uk-UA")+" ₴. Запропонуйте "+offer.toLocaleString("uk-UA")+" ₴.")}
     else verdict=h("div","bad","Невигідно навіть з торгом: продавцю довелося б скинути більше 40%.");
     out.append(l1,verdict);
+    if(s.market){const m=s.market,note=h("details","since"),ns=h("summary",null,"▸ ринкова ціна оголошень, не продажів");
+      note.append(ns,h("div",null,m.what+": €"+m.eur+(m.lo?" (середня половина €"+m.lo+"–"+m.hi+")":"")+", "+m.n+" оголошень. Джерело: "+m.src.name+", "+m.src.date+". Реальні продажі зазвичай нижчі через торг — впишіть свою ціну, якщо знаєте точніше."));
+      out.append(note)}
     if(offer>0){phrase.dataset.t="Добрий день! Ще актуально? Чи можлива ціна "+offer+" грн? Можу оплатити сьогодні.";phrase.textContent="«"+phrase.dataset.t+"»";cp.hidden=false}};
   inp.onchange=()=>{try{const v=+inp.value;if(v>0)localStorage.setItem("sp_"+it.id,String(v));else localStorage.removeItem("sp_"+it.id)}catch(e){}upd()};
   box.append(lab,out,phrase,cp);upd();return d}
@@ -373,7 +381,7 @@ const PLAN_DAILY=2,PLAN_EVERY=5,EXPENSIVE=["margiela","balenciaga","prada"];
 let planSold=0;
 const isExp=it=>EXPENSIVE.includes(brandOf(it));
 const dayStart=()=>{const d=new Date();d.setHours(0,0,0,0);return d.getTime()};
-const planScore=it=>{const s=saleOf(it);return s?profitEur(it.price||0,s.eur,wOf(it)):priceCalc(it,wOf(it)||PRICE_CFG.defaultG).totalEur-(it.price||0)/49.25};
+const planScore=it=>{const s=saleOf(it);return s?profitEur(it.price||0,s.eur,wOf(it)):priceCalc(it,wOf(it)||PRICE_CFG.defaultG).totalEur-(it.price||0)/PRICE_CFG.uahPerEur};
 function markListed(it){it.listedAt=Date.now();store.set("l_"+it.id,String(it.listedAt));
   if(isExp(it)){planSold=0;store.set("plan_sold","0")}render()}
 function unlist(it){it.listedAt=0;store.set("l_"+it.id,"");render()}
@@ -553,7 +561,7 @@ function render(){
   const list=base.filter(i=>sf==="all"?grp(i)!=="photo"&&i.status!=="q1":grp(i)===sf);
   /* Сверху — вещи з найбільшою вигодою: расчётная цена Vinted (€) минус цена OLX (€, курс НБУ 49,25 грн/€). */
   const profit=it=>{let w=0;try{w=+localStorage.getItem("w_"+it.id)||0}catch(e){}
-    return priceCalc(it,w||PRICE_CFG.defaultG).totalEur-(it.price||0)/49.25};
+    return priceCalc(it,w||PRICE_CFG.defaultG).totalEur-(it.price||0)/PRICE_CFG.uahPerEur};
   list.sort((a,b)=>profit(b)-profit(a));
   if(sf==="all"||sf==="photo_ok")renderPlan();else $("plan").hidden=true;
   const g=$("grid");g.replaceChildren();
