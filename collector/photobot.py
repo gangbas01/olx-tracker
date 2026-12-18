@@ -894,7 +894,7 @@ def handle_group(group):
                     i["msg"] = r.get("message_id")
             save_db(db)
     if want_model:
-        model_job(did)
+        model_job(did, auto=not mt and group.get("model") is None)
 
 
 # ---------- Картка речі в чаті: розмір, стать, ціна → «В чернетку» ----------
@@ -1422,7 +1422,10 @@ def unbg(did):
        {"photo": ("1.jpg", (PHOTO_DIR / name).read_bytes())}, timeout=120)
 
 
-def model_job(did):
+_API_FAIL = {"ts": 0}  # коли API востаннє не дав картинку: авто-режим тоді не засипає чат пакетами
+
+
+def model_job(did, auto=False):
     """«👗 На моделі»: нове перше фото — людина в цій речі в стилі еталонів /stil (Gemini).
     Повторне натискання робить новий варіант замість попереднього. Реальні фото не змінюються."""
     with DB_LOCK:
@@ -1442,6 +1445,10 @@ def model_job(did):
                                          model_photo.details_of(item), item.get("gender"), log=log)
     except Exception as e:
         log("model:", e)
+        if auto and time.time() - _API_FAIL["ts"] < 12 * 3600:
+            say("Фото на моделі: Gemini API знову не дав картинку. Пакет для додатку Gemini — кнопка «👗 На моделі» під карткою.")
+            return
+        _API_FAIL["ts"] = time.time()
         manual_model_pack(item, srcs, str(e))
         return
     out.thumbnail((MAX_SIDE, MAX_SIDE))
