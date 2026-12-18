@@ -88,6 +88,8 @@ const BRANDS=[
   want:[{n:"куртки",kw:[KW.jacketOnly],max:1000},{n:"термобілизна, штани, outdoor",kw:[KW.outdoor.concat(KW.thermo,KW.ski)],max:500}]},
  {id:"salewa",name:"Salewa",v:["Salawa","Salewaa","Salewa","Салева","Салєва","Салэва","Saleva"],q:["Saleva"],not:NO_GEAR,
   want:[{n:"куртки",kw:[KW.jacketOnly],max:1000},{n:"термобілизна, штани, outdoor",kw:[KW.outdoor.concat(KW.thermo,KW.ski)],max:500}]},
+ {id:"karitraa",name:"Kari Traa",v:["Kari Traa","Karitraa","Kari Tra","Kari Trаa","Kari Traa","Kari-Traa","Kari Traaa","Кари Траа","Карі Траа","Кари Тра","Карі Тра","Карітраа","Каритраа","Каритра"],q:["Karitraa","Кари Траа","Карі Траа"],not:NO_GEAR,
+  want:[{n:"одяг (жіночий теж): термо, кофти, куртки, штани",kw:[KW.clothing],max:1500}]},
  {id:"levis",name:"Levi's",v:["Levi s","Levis Strauss","Levi Strauss","Levi's","Levis","Levi’s","Levi","Левіс","Левис","Левайс","Лівайс","Ливайс"],not:NO_GEAR,
   want:[{n:"модель 512",kw:[["512"]],max:800}]}];
 BRANDS.forEach(b=>b.note=b.want.map(w=>w.n+" до "+w.max+" ₴").join("; "));
@@ -142,7 +144,7 @@ function vintedMedian(vitems,brandId){const p=(vitems||[]).filter(v=>brandByTitl
    kind: "ask" — ціни в оголошеннях (медіана), "sold" — ціни продажів. Відкритих даних саме про продажі немає, тому майже скрізь "ask":
    реальні продажі зазвичай нижчі за ціну в оголошенні (торг). Це орієнтир, а не точна ціна.
    eur — типова (медіана), lo–hi — середня половина оголошень або діапазон; what — до якого товару відноситься; n — розмір вибірки.
-   Бренди без запису (haglofs, ortovox, prada, rab, peak, icebreaker, dale, barbour, mammut, norrona, ysl, montbell, dynafit, salewa)
+   Бренди без запису (karitraa, haglofs, ortovox, prada, rab, peak, icebreaker, dale, barbour, mammut, norrona, ysl, montbell, dynafit, salewa)
    у відкритих агрегаторах не знайдені — для них використовується ваша медіана з vinted.json (vintedMedian) або ручна ціна. */
 const MARKET_SRC={
  snypd:{name:"snypd.store/vinted-prices",url:"https://www.snypd.store/vinted-prices",date:"2026-09-28",note:"14 днів до 28.09.2026, сторінку оновлено 07.12.2026"},
