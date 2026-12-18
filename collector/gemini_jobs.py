@@ -13,7 +13,12 @@ import base64, io, os, pathlib, shutil, subprocess, threading, time, uuid, webbr
 BROWSER_WAIT = int(os.environ.get("MODEL_BROWSER_WAIT", "420"))  # с: скільки чекати на браузер
 GEMINI_URL = "https://gemini.google.com/app"
 LOCK = threading.RLock()
-LAST_POLL = {"ts": 0}  # коли вкладка Gemini востаннє питала задачу: жива — нову не відкриваємо
+LAST_POLL = {"ts": 0}  # коли вкладка Gemini востаннє озивалась (задача або «я тут»): жива — нову не відкриваємо
+LAST_OPEN = {"ts": 0}  # коли бот востаннє відкривав Gemini: кілька задач підряд (картки) — одна вкладка
+
+
+def ping():
+    LAST_POLL["ts"] = time.time()
 JOBS = {}  # job_id -> {"did", "prompt", "images": [b64], "ts", "taken", "on_ok", "on_fail"}
 
 
@@ -58,7 +63,9 @@ def submit(did, prompt, style_images, item_images, on_ok, on_fail, open_browser=
         JOBS[jid] = {"did": did, "prompt": prompt, "n_style": len(style_images),
                      "images": [_b64(i) for i in style_images] + [_b64(i) for i in item_images],
                      "ts": time.time(), "taken": 0, "on_ok": on_ok, "on_fail": on_fail}
-    if open_browser and time.time() - LAST_POLL["ts"] > 30:
+    now = time.time()
+    if open_browser and now - LAST_POLL["ts"] > 45 and now - LAST_OPEN["ts"] > 180:
+        LAST_OPEN["ts"] = now
         open_gemini()
     return jid
 

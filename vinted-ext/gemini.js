@@ -153,10 +153,14 @@
     return await grab(img);
   }
 
+  /* «я тут» для бота кожні 10 с, навіть поки малюється картинка: тоді бот не відкриває ще одну вкладку */
+  setInterval(() => { if (on) ask("ping") }, 10000);
+  if (on) { ask("ping"); ask("claim") }
+
   async function loop() {
     while (true) {
       await sleep(5000);
-      if (!on || busy || document.hidden && !location.hash.includes("olx-model")) continue;
+      if (!on || busy) continue;
       const r = await ask("next");
       if (!r.ok) { show("бот на цьому комп'ютері не відповідає"); continue }
       const job = r.d && r.d.job;
