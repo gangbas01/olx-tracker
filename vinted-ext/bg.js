@@ -32,3 +32,29 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     .then(d => reply({ ok: true, d }), e => reply({ ok: false, e: String(e) }));
   return true;
 });
+
+/* Самооновлення: бот на цьому комп'ютері віддає відбиток файлів розширення (після git pull він змінюється).
+   Змінився — розширення перезавантажує себе саме (chrome://extensions → ↻ більше не потрібен),
+   а відкриті вкладки Gemini оновлюються, щоб у них запрацював новий код. */
+const checkUpdate = async () => {
+  try {
+    const r = await fetch(BOT + "ext/version", { headers: { "X-Olx-Ext": "1" }, cache: "no-store" });
+    if (!r.ok) return;
+    const { hash } = await r.json();
+    if (!hash) return;
+    const { loadedHash } = await chrome.storage.local.get("loadedHash");
+    if (!loadedHash) { await chrome.storage.local.set({ loadedHash: hash }); return }
+    if (hash !== loadedHash) { await chrome.storage.local.set({ loadedHash: hash, reloadTabs: true }); chrome.runtime.reload() }
+  } catch (e) { /* бот вимкнений — нічого */ }
+};
+chrome.runtime.onInstalled.addListener(async () => {
+  const { reloadTabs } = await chrome.storage.local.get("reloadTabs");
+  if (reloadTabs) {
+    await chrome.storage.local.set({ reloadTabs: false });
+    try { for (const t of await chrome.tabs.query({ url: "https://gemini.google.com/*" })) chrome.tabs.reload(t.id) } catch (e) {}
+  }
+  await chrome.storage.local.remove("loadedHash");  /* відбиток запишеться з поточних файлів */
+  checkUpdate();
+});
+chrome.alarms.create("olx-upd", { periodInMinutes: 1 });
+chrome.alarms.onAlarm.addListener(a => { if (a.name === "olx-upd") checkUpdate() });
