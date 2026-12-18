@@ -191,6 +191,9 @@ def log(*a):
 
 # ---------- Telegram ----------
 
+gemini_jobs.LOG = log  # версія розширення в Chrome — у той самий лог
+
+
 def tg(method, data=None, files=None, timeout=40):
     url = f"https://api.telegram.org/bot{TOKEN}/{method}"
     if files:
