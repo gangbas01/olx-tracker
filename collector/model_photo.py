@@ -90,6 +90,30 @@ No text, captions, watermarks, frames or collages. Output a single image, aspect
 Details about the GARMENT from the seller (trust these over your guesses):
 {details}"""
 
+# Додаткові картки («картки»): ракурси, яких може не бути на фото продавця. Приклад композиції — STYLE.
+SHOTS = {
+    "back": ("style_back.jpg", """EXTRA CARD - BACK VIEW. Show the BACK of the GARMENT, laid flat exactly like the STYLE image
+(the STYLE image here shows the wanted composition of a back view). Same background, light and framing as the
+front photo. If the back is not visible in the GARMENT photos, reconstruct it plausibly from the front:
+same colour, fabric, quilting/seam pattern, collar, cuffs and hem; keep the back plain and do NOT invent logos,
+prints or labels that are not visible in the GARMENT photos (a sleeve patch seen on the front may show on the
+sleeve)."""),
+    "detail": ("style_detail.jpg", """EXTRA CARD - DETAIL CLOSE-UP. Show a close-up of the upper front of the GARMENT,
+shot from above at a slight angle, cropped like the STYLE image (here the STYLE image shows the wanted composition):
+collar and its lining, zip puller, chest logo and sleeve patch, fabric texture sharp and clearly visible.
+Same concrete background and light. Logos and patches exactly as on the GARMENT photos, same colour and position;
+never invent text."""),
+}
+SHOT_DIR = pathlib.Path(__file__).resolve().parent.parent / "backgrounds"
+
+
+def shot_refs(shot):
+    """Еталон композиції для додаткової картки (вбудований приклад), або [] для головного фото."""
+    if shot in SHOTS and (SHOT_DIR / SHOTS[shot][0]).exists():
+        return [SHOT_DIR / SHOTS[shot][0]]
+    return []
+
+
 PERSON = {"m": "The model is a man.", "w": "The model is a woman.", "u": ""}
 
 
@@ -141,12 +165,15 @@ def _post(model, key, body):
         return json.loads(r.read())
 
 
-def build_prompt(details, gender=None, styles=True, web_styles=None, web_items=None):
+def build_prompt(details, gender=None, styles=True, web_styles=None, web_items=None, shot="front"):
     """Текст запиту. Його ж бот надсилає вам для ручного запуску в додатку Gemini.
     web_styles/web_items — для браузера: усі фото прикріплюються разом, тож порядок пояснюємо словами."""
     det = (details or "—").strip()[:1500]
     t = (PROMPT_PRODUCT.format(aspect=ASPECT, details=det) if MODE == "product"
          else PROMPT.format(person=PERSON.get(gender or "u", ""), aspect=ASPECT, details=det))
+    if shot in SHOTS:
+        t = SHOTS[shot][1] + "\nThe first GARMENT image may be an already made styled front photo of this exact item: " \
+            "keep colours and details consistent with it.\n\n" + t
     if web_items:
         order = (f"The first {web_styles} attached image(s) are STYLE, the next {web_items} are GARMENT."
                  if web_styles else f"All {web_items} attached image(s) are GARMENT.")
@@ -157,13 +184,13 @@ def build_prompt(details, gender=None, styles=True, web_styles=None, web_items=N
     return t
 
 
-def generate(key, item_images, details, gender=None, log=print):
+def generate(key, item_images, details, gender=None, log=print, shot="front"):
     """item_images — PIL-фото речі (перше — річ цілком). Повертає (PIL, назва моделі).
     Без еталонів стилю — студійне фото на світлому фоні."""
     if not key:
         raise RuntimeError("немає GEMINI_API_KEY у ~/.olx-env")
-    styles = [Image.open(p) for p in style_paths()]
-    parts = [{"text": build_prompt(details, gender, bool(styles))}]
+    styles = [Image.open(p) for p in (shot_refs(shot) or style_paths())]
+    parts = [{"text": build_prompt(details, gender, bool(styles), shot=shot)}]
     for k, im in enumerate(styles, 1):
         parts += [{"text": f"STYLE {k}:"}, _part(im)]
     for k, im in enumerate(item_images[:MAX_ITEM], 1):
