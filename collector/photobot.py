@@ -45,12 +45,27 @@
   PHOTO_BG_AUTO       1 — автоматично міняти фон на першому фото нових речей (за замовчуванням вимкнено)
   EUR_PER_KG          тариф доставки Вінниця → Європа, €/кг (за замовчуванням 11.5) — лише для відповіді в чаті
   PACK_G              запас на пакування, г (за замовчуванням 150)
+  MODEL_VIA           browser (за замовчуванням) — фото на моделі через вашу підписку Gemini у Chrome
+                      (розширення vinted-ext, файл gemini.js), запасний шлях — API; api — одразу через API
+  PHOTO_MODEL_AUTO    0 — НЕ робити фото «на моделі» автоматично (за замовчуванням кожна нова річ його отримує)
+
+Фото «на моделі» (ШІ, Gemini) — ВИНЯТОК із правила вище, лише на вашу вимогу і лише як ОКРЕМЕ перше фото:
+  * /stil — еталон стилю: надішліть 1–3 фото з підписом /stil (світло, фон, поза, модель). «/stil очистити» — скинути.
+  * Кнопка «👗 На моделі» під карткою (або у трекері) — нове перше фото: людина в цій речі в стилі еталону.
+    Реальні фото не змінюються і йдуть далі. «🔄» — ще варіант, «↩ Без моделі» — прибрати ШІ-фото.
+  * Автоматично: у підписі до альбому або поруч із посиланням OLX напишіть #модель і, за бажанням, деталі
+    («#модель чорне термобілля, логотип Arc'teryx зліва на грудях, манжети в рубчик»).
+  * «/model деталі» окремим повідомленням — деталі для останньої речі й нове фото на моделі.
 """
 import base64, datetime, io, json, os, pathlib, random, re, shutil, string, subprocess, sys, time
 import queue, threading, urllib.error, urllib.parse, urllib.request
 import uuid
 
 from PIL import Image, ImageFilter, ImageOps, ImageStat
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import model_photo  # noqa: E402  фото «на моделі» (Gemini)
+import gemini_jobs  # noqa: E402  те саме через вашу підписку Gemini у Chrome
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -77,6 +92,12 @@ KEEP_DAYS = int(os.environ.get("PHOTO_KEEP_DAYS", "21"))
 USE_BG = os.environ.get("PHOTO_BG", "1") != "0"
 # Автозаміна фону на першому фото нових речей — вимкнена: монтаж видно. Фон — лише кнопкою «🖼 Замінити фон».
 AUTO_BG = os.environ.get("PHOTO_BG_AUTO", "0") == "1"
+AUTO_MODEL = os.environ.get("PHOTO_MODEL_AUTO", "1") != "0"  # за замовчуванням увімкнено
+# browser — спершу ваша підписка Gemini у Chrome (розширення vinted-ext), потім API; api — лише API
+MODEL_VIA = os.environ.get("MODEL_VIA", "browser").strip().lower()
+# «#модель …» у підписі / поруч із посиланням OLX: зробити фото на моделі, текст після — деталі речі
+MODEL_TAG = re.compile(r"(?:^|(?<=\s))[#/](?:модель|model)(?:@\w+)?(?![\w-])[ \t:,-]*(.*)", re.I | re.S)
+STYLE_CMD = re.compile(r"\s*/(stil|style|стиль)(?:@\w+)?\b", re.I)
 BRANCH = "photo-drafts"
 REPO_URL = os.environ.get("PHOTO_REPO_URL", "https://github.com/gangbas01/olx-tracker.git")
 APP_URL = "https://gangbas01.github.io/olx-tracker/?tab=photos"
@@ -622,7 +643,7 @@ def shafa_for(caption):
     return None
 
 
-def olx_job(url):
+def olx_job(url, model=None):
     """Посилання OLX у чат → фото з оголошення, тексти, картка (як для своїх фото).
     Фон не міняється (на фото продавців часто килимки й інші предмети — rembg приймає їх за річ);
     за бажанням — кнопка «🖼 Замінити фон», скасувати — «↩ Оригінальне фото»."""
@@ -632,7 +653,7 @@ def olx_job(url):
         say("Не вдалося взяти фото з цього оголошення (OLX не віддав сторінку). Спробуйте ще раз пізніше.")
         return
     handle_group({"photos": [{"url": u, "keep": None} for u in photos], "captions": [url],
-                  "olx_info": info, "bg": AUTO_BG})
+                  "olx_info": info, "bg": AUTO_BG, "model": model})
 
 
 def new_id():
@@ -777,6 +798,11 @@ def weight_job(fid, cap):
 
 def handle_group(group):
     caption = " ".join(c for c in group["captions"] if c).strip()
+    want_model, model_note = AUTO_MODEL or group.get("model") is not None, group.get("model") or ""
+    mt = MODEL_TAG.search(caption)
+    if mt:
+        want_model, model_note = True, (model_note or mt.group(1)).strip()
+        caption = caption[:mt.start()].strip()
     olx = group.get("olx_info") or olx_item(caption) or shafa_for(caption)
     did = new_id()
     folder = PHOTO_DIR / did
@@ -844,6 +870,8 @@ def handle_group(group):
             "size": (size_from(caption) if not group.get("olx_info") else None) or norm_size((text or {}).get("size"))
                     or (norm_size(olx.get("size")) if olx and olx.get("src") == "shafa" else None),
             "gender": gender_from((text or {}).get("gender")), "price": None}
+    if model_note:
+        item["model_note"] = model_note[:1500]
     with DB_LOCK:
         db = load_db()
         db["items"].insert(0, item)
@@ -870,6 +898,8 @@ def handle_group(group):
                 if i["id"] == did:
                     i["msg"] = r.get("message_id")
             save_db(db)
+    if want_model:
+        model_job(did, auto=not mt and group.get("model") is None)
 
 
 # ---------- Картка речі в чаті: розмір, стать, ціна → «В чернетку» ----------
@@ -922,7 +952,9 @@ def card_text(item, notes=()):
     t = item.get("text") or {}
     title = (item.get("olx") or {}).get("title") or item.get("caption") or t.get("title") or "Річ"
     kept = sum(1 for p in item["photos"] if p.get("keep"))
-    out = [f"«{title}» — {len(item['photos'])} фото" + (f", {kept} без обробки (бирки/деталі)" if kept else "")]
+    ai = sum(1 for p in item["photos"] if p.get("engine") == "model")
+    out = [f"«{title}» — {len(item['photos'])} фото" + (f", {kept} без обробки (бирки/деталі)" if kept else "")
+           + (", перше — ШІ на моделі" if ai else "")]
     if t:
         out += ["", t.get("title", ""), "", t.get("description", ""), "", t.get("hashtags", "")]
     out += ["", f"Розмір: {item.get('size') or '—'} · Стать: {GENDERS.get(item.get('gender'), '—')} · "
@@ -958,6 +990,9 @@ def card_kb(item):
              {"text": "❌ Відмінити", "callback_data": f"s:{did}:cancel"}],
             [{"text": "🖼 Замінити фон", "callback_data": f"bg:{did}"},
              {"text": "↩ Оригінальне фото", "callback_data": f"ub:{did}"}],
+            [{"text": "👗 На моделі", "callback_data": f"md:{did}"}]
+            + ([{"text": "↩ Без моделі", "callback_data": f"um:{did}"}]
+               if any(p.get("engine") == "model" for p in item["photos"]) else []),
             [{"text": "🗑 Видалити фото", "callback_data": f"del:{did}"}]]
     return {"inline_keyboard": rows}
 
@@ -1062,7 +1097,10 @@ HELP = ("Надішліть альбом фото однієї речі: пер�
         "/collect — як запустити збір OLX\n"
         "/queue — кнопка «📋 Трекер» під полем вводу (з неї «Надіслати чергу» передає чергу мені)\n"
         "/list — останні речі\n/del <id> — видалити фото речі з GitHub\n"
-        "/fon — свій фон: надішліть фото фону з підписом /fon. Кнопка «🖼 Замінити фон» під карткою міняє фон на першому фото")
+        "/fon — свій фон: надішліть фото фону з підписом /fon. Кнопка «🖼 Замінити фон» під карткою міняє фон на першому фото\n\n"
+        "Фото на моделі (ШІ): /stil — надішліть 1–3 фото-еталони стилю з підписом /stil. Далі «👗 На моделі» під карткою, "
+        "або #модель у підписі альбому чи поруч із посиланням OLX (після #модель — деталі речі), "
+        "або «/model деталі» для останньої речі. Реальні фото лишаються, ШІ-фото стає першим.")
 
 
 # ---------- Збір OLX ----------
@@ -1176,6 +1214,10 @@ def on_web_app_data(data):
     import olx_queue
     try:
         d = json.loads(data)
+        if d.get("model"):  # кнопка «👗 На моделі» у трекері
+            WORK.put({"model": str(d["model"])})
+            say("Роблю фото на моделі, це 20–60 секунд…")
+            return
         if d.get("rebg"):  # кнопка «🖼 Замінити фон» у трекері
             WORK.put({"rebg": str(d["rebg"])})
             say("Міняю фон на першому фото, це до хвилини…")
@@ -1229,6 +1271,36 @@ BG_CMD = re.compile(r"\s*/(fon|фон|bg)\b", re.I)
 
 def handle_text(text):
     t = text.strip()
+    m = re.match(r"/start\s+model_([\w-]+)$", t)
+    if m:  # «👗 На моделі» у трекері, відкритому не з кнопки під полем вводу
+        WORK.put({"model": m.group(1)})
+        say("Роблю фото на моделі, це 20–60 секунд…")
+        return None
+    m = re.match(r"/(?:model|модель)(?:@\w+)?\b[ \t:,-]*(.*)$", t, re.I | re.S)
+    if m:  # «/model деталі» — для останньої речі
+        with DB_LOCK:
+            db = load_db()
+            last = db["items"][0] if db["items"] else None
+            if last and m.group(1).strip():
+                last["model_note"] = m.group(1).strip()[:1500]
+                save_db(db)
+        if not last:
+            say("Спершу надішліть фото речі або посилання OLX.")
+        else:
+            WORK.put({"model": last["id"]})
+            say("Роблю фото на моделі для останньої речі" + (" з вашими деталями" if m.group(1).strip() else "")
+                + ", це 20–60 секунд…")
+        return None
+    if STYLE_CMD.match(t):
+        if re.search(r"очист|скин|clear|reset|видал|удал", t, re.I):
+            model_photo.clear_style()
+            say("Еталони стилю видалено. Без них фото на моделі — студійне, на світлому фоні.")
+        else:
+            n = len(model_photo.style_paths())
+            say(f"Еталонів стилю зараз: {n} з {model_photo.MAX_STYLE}.\n"
+                "Додати: надішліть фото з підписом /stil (світло, фон, поза, модель — як має виглядати результат). "
+                "Можна фото людини в схожій речі: її річ буде замінено на вашу.\nСкинути: /stil очистити")
+        return None
     m = re.match(r"/start\s+bg_([\w-]+)$", t)
     if m:  # «🖼 Замінити фон» у трекері, відкритому не з кнопки під полем вводу
         WORK.put({"rebg": m.group(1)})
@@ -1295,7 +1367,8 @@ def rebg(did):
     if not item:
         say("Цієї речі вже немає.")
         return
-    k, rec = next(((k, r) for k, r in enumerate(item["photos"]) if not r.get("keep")), (None, None))
+    k, rec = next(((k, r) for k, r in enumerate(item["photos"]) if not r.get("keep") and r.get("engine") != "model"),
+                  (None, None))
     if rec is None:
         say("У цієї речі немає фото, де видно річ цілком.")
         return
@@ -1332,7 +1405,8 @@ def unbg(did):
         if not item:
             say("Цієї речі вже немає.")
             return
-        k, rec = next(((k, r) for k, r in enumerate(item["photos"]) if not r.get("keep")), (None, None))
+        k, rec = next(((k, r) for k, r in enumerate(item["photos"]) if not r.get("keep") and r.get("engine") != "model"),
+                      (None, None))
         if rec is None or rec.get("engine") != "bg":
             say("На першому фото фон і так оригінальний.")
             return
@@ -1353,6 +1427,130 @@ def unbg(did):
        {"photo": ("1.jpg", (PHOTO_DIR / name).read_bytes())}, timeout=120)
 
 
+_API_FAIL = {"ts": 0}  # коли API востаннє не дав картинку: авто-режим тоді не засипає чат пакетами
+
+
+def model_job(did, auto=False):
+    """«👗 На моделі»: нове перше фото — людина в цій речі в стилі еталонів /stil.
+    Основний шлях — ваша підписка Gemini Pro у Chrome (gemini_jobs.py + розширення), запасний — Gemini API,
+    останній — пакет для ручного запуску. Повторне натискання — новий варіант. Реальні фото не змінюються."""
+    with DB_LOCK:
+        item = next((i for i in load_db()["items"] if i["id"] == did), None)
+    if not item:
+        say("Цієї речі вже немає.")
+        return
+    srcs = [PHOTO_DIR / r["orig"] for r in item["photos"] if r.get("engine") != "model" and not r.get("keep")]
+    srcs = [p for p in srcs if p.exists()][:model_photo.MAX_ITEM]
+    if not srcs:
+        say("Немає фото самої речі на комп'ютері (лише бирки або фото вже видалені).")
+        return
+    styles = model_photo.style_paths()
+    if not styles and not auto:
+        say("Еталону стилю ще немає (/stil), роблю студійне фото на світлому фоні.")
+    item_ims = [Image.open(p).convert("RGB") for p in srcs]
+    details = model_photo.details_of(item)
+
+    def via_api(why_browser=None):
+        if why_browser:
+            log("model (браузер):", why_browser)
+        try:
+            if not GEMINI_KEY:
+                raise RuntimeError("немає GEMINI_API_KEY")
+            out, used = model_photo.generate(GEMINI_KEY, item_ims, details, item.get("gender"), log=log)
+        except Exception as e:
+            log("model (API):", e)
+            why = (f"браузер: {why_browser}; " if why_browser else "") + f"API: {e}"
+            if auto and time.time() - _API_FAIL["ts"] < 12 * 3600:
+                say("Фото на моделі не вийшло (" + why[:200] + "). Спробувати ще раз — «👗 На моделі» під карткою.")
+                return
+            _API_FAIL["ts"] = time.time()
+            manual_model_pack(item, srcs, why)
+            return
+        save_model_photo(did, out, used)
+
+    if MODEL_VIA == "browser":
+        prompt = model_photo.build_prompt(details, item.get("gender"), bool(styles), web_styles=len(styles),
+                                          web_items=len(item_ims))
+        gemini_jobs.submit(did, prompt, [Image.open(p) for p in styles], item_ims,
+                           on_ok=lambda im: save_model_photo(did, im, "gemini-web"), on_fail=via_api)
+        if not auto:
+            say("Роблю фото на моделі в Gemini (ваша підписка, Chrome на цьому комп'ютері), це 1–3 хвилини…")
+    else:
+        via_api()
+
+
+def save_model_photo(did, out, used):
+    """Поставити ШІ-фото першим (замість попереднього ШІ-фото) і надіслати в чат."""
+    out.thumbnail((MAX_SIDE, MAX_SIDE))
+    name = f"{did}/m{int(time.time()) % 1000000}.jpg"
+    (PHOTO_DIR / name).write_bytes(jpeg(out, 92))
+    with DB_LOCK:
+        db = load_db()
+        it = next((i for i in db["items"] if i["id"] == did), None)
+        if not it:
+            return
+        old = [r for r in it["photos"] if r.get("engine") == "model"]
+        it["photos"] = [{"orig": name, "proc": name, "engine": "model", "ai": used, "w": out.width, "h": out.height}] + \
+                       [r for r in it["photos"] if r.get("engine") != "model"]
+        save_db(db)
+        for r in old:
+            (PHOTO_DIR / r["orig"]).unlink(missing_ok=True)
+        try:
+            publish("photo-drafts")
+        except Exception as e:
+            log("publish:", e)
+    kb = {"inline_keyboard": [[{"text": "🔄 Ще варіант", "callback_data": f"md:{did}"},
+                               {"text": "↩ Без моделі", "callback_data": f"um:{did}"}]]}
+    tg("sendPhoto", {"chat_id": CHAT, "reply_markup": json.dumps(kb),
+                     "caption": "Фото на моделі ✅ Стоїть першим, реальні фото — далі. Перевірте логотип і колір: "
+                                "якщо щось не так — «🔄 Ще варіант» або «/model що виправити»."},
+       {"photo": ("model.jpg", (PHOTO_DIR / name).read_bytes())}, timeout=120)
+    if it.get("msg"):
+        try:
+            refresh_card(it)
+        except Exception as e:
+            log("card:", e)
+
+
+def manual_model_pack(item, srcs, why):
+    """API не дав картинку (немає ключа, немає оплати API, ліміт): надсилаємо все для додатку Gemini вручну.
+    Підписка Google AI Pro діє в додатку Gemini й AI Studio, а не для ключа API."""
+    styles = model_photo.style_paths()
+    files = [("style", p) for p in styles] + [("item", p) for p in srcs[:model_photo.MAX_ITEM]]
+    media = [{"type": "photo", "media": f"attach://f{k}"} for k in range(len(files))]
+    if len(files) > 1:
+        tg("sendMediaGroup", {"chat_id": CHAT, "media": json.dumps(media)},
+           {f"f{k}": (f"{k}.jpg", p.read_bytes()) for k, (_, p) in enumerate(files)}, timeout=120)
+    else:
+        tg("sendPhoto", {"chat_id": CHAT}, {"photo": ("1.jpg", files[0][1].read_bytes())}, timeout=120)
+    order = (f"Перші {len(styles)} фото — STYLE, далі — GARMENT. " if styles else "Усі фото — GARMENT. ")
+    say(f"Gemini API не зробив картинку ({why[:200]}).\n\nЗробіть у додатку Gemini (ваша підписка Pro): збережіть фото вище, "
+        f"додайте їх у чат Gemini в тому ж порядку і вставте текст нижче. {order}"
+        "Готове фото збережіть і додайте в чернетку Vinted першим.")
+    say(model_photo.build_prompt(model_photo.details_of(item), item.get("gender"), bool(styles)))
+
+
+@locked
+def unmodel(did):
+    """«↩ Без моделі»: прибрати ШІ-фото речі."""
+    db = load_db()
+    it = next((i for i in db["items"] if i["id"] == did), None)
+    old = [r for r in (it or {}).get("photos", []) if r.get("engine") == "model"]
+    if not old:
+        return False
+    it["photos"] = [r for r in it["photos"] if r.get("engine") != "model"]
+    save_db(db)
+    for r in old:
+        (PHOTO_DIR / r["orig"]).unlink(missing_ok=True)
+    publish("photo-drafts")
+    if it.get("msg"):
+        try:
+            refresh_card(it)
+        except Exception as e:
+            log("card:", e)
+    return True
+
+
 WORK = queue.Queue()  # готові альбоми: обробляються по одному у фоні, бот тим часом приймає нові
 
 
@@ -1360,12 +1558,14 @@ def worker():
     while True:
         g = WORK.get()
         try:
-            if "rebg" in g:
+            if "model" in g and "photos" not in g and "olx" not in g:
+                model_job(g["model"])
+            elif "rebg" in g:
                 rebg(g["rebg"])
             elif "unbg" in g:
                 unbg(g["unbg"])
             elif "olx" in g:
-                olx_job(g["olx"])
+                olx_job(g["olx"], g.get("model"))
             elif "shafa" in g:
                 shafa_job(g["shafa"])
             elif "weight" in g:
@@ -1374,7 +1574,9 @@ def worker():
                 handle_group(g)
         except Exception as e:
             log("помилка:", e)
-            if "rebg" in g or "unbg" in g:
+            if "model" in g and "photos" not in g and "olx" not in g:
+                say(f"Не вдалося зробити фото на моделі: {e}"[:4000])
+            elif "rebg" in g or "unbg" in g:
                 say(f"Не вдалося змінити фон: {e}")
             elif "weight" in g:
                 say(f"Не вдалося визначити вагу: {e}\nНадішліть фото ще раз або напишіть вагу: /vaga 850 г")
@@ -1398,6 +1600,8 @@ def main():
         {"command": "list", "description": "Останні речі з фото"},
         {"command": "vaga", "description": "Вага речі з фото → вкладка «Гроші»"},
         {"command": "fon", "description": "Свій фон для фото речей"},
+        {"command": "stil", "description": "Еталон стилю для фото на моделі"},
+        {"command": "model", "description": "Фото на моделі для останньої речі (+ деталі)"},
         {"command": "help", "description": "Як користуватися"}]})
     log("бот запущено;", "тексти Gemini: " + ", ".join(GEM_MODELS) if GEMINI_KEY else "без ключа Gemini — лише фото")
     threading.Thread(target=worker, daemon=True).start()
@@ -1444,6 +1648,11 @@ def main():
                 elif d.startswith("ub:"):
                     WORK.put({"unbg": d[3:]})
                     hint = "Повертаю оригінал…"
+                elif d.startswith("md:"):
+                    WORK.put({"model": d[3:]})
+                    hint = "Роблю фото на моделі, 20–60 с…"
+                elif d.startswith("um:"):
+                    hint = "ШІ-фото прибрано" if unmodel(d[3:]) else "ШІ-фото вже немає"
                 else:
                     try:
                         hint = on_card(cb)
@@ -1472,6 +1681,15 @@ def main():
                 weight_wait = time.time()
                 say("Надішліть ОДНЕ фото речі, краще на вагах, щоб було видно табло. "
                     "Я прочитаю вагу і додам запис у вкладку «Гроші».")
+                continue
+            if fid and STYLE_CMD.match(cap):
+                try:
+                    n = model_photo.add_style(load(download(fid)))
+                    say(f"Еталон стилю збережено ✅ ({n} з {model_photo.MAX_STYLE}). Тепер «👗 На моделі» під карткою "
+                        "або #модель у підписі робить фото в цьому стилі. Скинути: /stil очистити")
+                except Exception as e:
+                    log("set_style:", e)
+                    say(f"Не вдалося зберегти еталон: {e}")
                 continue
             if fid and BG_CMD.match(cap):
                 try:
@@ -1503,7 +1721,9 @@ def main():
             elif msg.get("text") and not order and SHAFA_LINK.search(msg["text"]) and not OLX_LINK.search(msg["text"]):
                 WORK.put({"shafa": SHAFA_LINK.search(msg["text"]).group(0)})
             elif msg.get("text") and not order and OLX_LINK.search(msg["text"]):
-                WORK.put({"olx": OLX_LINK.search(msg["text"]).group(0)})
+                mt = MODEL_TAG.search(msg["text"])
+                WORK.put({"olx": OLX_LINK.search(msg["text"]).group(0),
+                          "model": (mt.group(1).strip() if mt else None) if (mt or AUTO_MODEL) else None})
                 if WORK.qsize() > 1:
                     say(f"Прийняв посилання, у черзі {WORK.qsize()}.")
             elif msg.get("text"):
