@@ -96,7 +96,7 @@ AUTO_MODEL = os.environ.get("PHOTO_MODEL_AUTO", "1") != "0"  # за замовч
 # browser — спершу ваша підписка Gemini у Chrome (розширення vinted-ext), потім API; api — лише API
 MODEL_VIA = os.environ.get("MODEL_VIA", "browser").strip().lower()
 # «#модель …» у підписі / поруч із посиланням OLX: зробити фото на моделі, текст після — деталі речі
-MODEL_TAG = re.compile(r"(?:^|(?<=\s))[#/](?:модель|model)(?:@\w+)?(?![\w-])[ \t:,-]*(.*)", re.I | re.S)
+MODEL_TAG = re.compile(r"(?:^|(?<=\s))(?:[#/](?:модель|model)(?:@\w+)?|#?(?:стиль|style))(?![\w-])[ \t:,-]*(.*)", re.I | re.S)
 STYLE_CMD = re.compile(r"\s*/(stil|style|стиль)(?:@\w+)?\b", re.I)
 BRANCH = "photo-drafts"
 REPO_URL = os.environ.get("PHOTO_REPO_URL", "https://github.com/gangbas01/olx-tracker.git")
@@ -1100,7 +1100,9 @@ HELP = ("Надішліть альбом фото однієї речі: пер�
         "/fon — свій фон: надішліть фото фону з підписом /fon. Кнопка «🖼 Замінити фон» під карткою міняє фон на першому фото\n\n"
         "Фото на моделі (ШІ): /stil — надішліть 1–3 фото-еталони стилю з підписом /stil. Далі «👗 На моделі» під карткою, "
         "або #модель у підписі альбому чи поруч із посиланням OLX (після #модель — деталі речі), "
-        "або «/model деталі» для останньої речі. Реальні фото лишаються, ШІ-фото стає першим.")
+        "або «/model деталі» для останньої речі. Реальні фото лишаються, ШІ-фото стає першим.\n"
+        "Найпростіше: посилання OLX + слово «стиль» (у тому ж повідомленні або наступним). "
+        "Фото з підписом /stil — це еталон стилю, а не річ.")
 
 
 # ---------- Збір OLX ----------
@@ -1294,7 +1296,7 @@ def handle_text(text):
     if STYLE_CMD.match(t):
         if re.search(r"очист|скин|clear|reset|видал|удал", t, re.I):
             model_photo.clear_style()
-            say("Еталони стилю видалено. Без них фото на моделі — студійне, на світлому фоні.")
+            say("Ваші еталони стилю видалено. Тепер працює вбудований: Mammut на сірому бетоні, вид згори.")
         else:
             n = len(model_photo.style_paths())
             say(f"Еталонів стилю зараз: {n} з {model_photo.MAX_STYLE}.\n"
@@ -1445,8 +1447,6 @@ def model_job(did, auto=False):
         say("Немає фото самої речі на комп'ютері (лише бирки або фото вже видалені).")
         return
     styles = model_photo.style_paths()
-    if not styles and not auto:
-        say("Еталону стилю ще немає (/stil), роблю студійне фото на світлому фоні.")
     item_ims = [Image.open(p).convert("RGB") for p in srcs]
     details = model_photo.details_of(item)
 
@@ -1474,9 +1474,31 @@ def model_job(did, auto=False):
         gemini_jobs.submit(did, prompt, [Image.open(p) for p in styles], item_ims,
                            on_ok=lambda im: save_model_photo(did, im, "gemini-web"), on_fail=via_api)
         if not auto:
-            say("Роблю фото на моделі в Gemini (ваша підписка, Chrome на цьому комп'ютері), це 1–3 хвилини…")
+            say(("Роблю фото в стилі еталону" if model_photo.MODE == "product" else "Роблю фото на моделі")
+                + " в Gemini (ваша підписка, Chrome на цьому комп'ютері), це 1–3 хвилини…")
     else:
         via_api()
+
+
+def model_last(note):
+    """«стиль [деталі]» після посилання OLX чи альбому: фото на моделі для найновішої речі.
+    Якщо авто-режим уже зробив його щойно і деталей немає — не дублюємо."""
+    with DB_LOCK:
+        db = load_db()
+        it = db["items"][0] if db["items"] else None
+        if not it:
+            say("Спершу надішліть посилання OLX або фото речі.")
+            return
+        recent = any(r.get("engine") == "model" for r in it["photos"]) or \
+            any(j["did"] == it["id"] for j in gemini_jobs.JOBS.values())
+        if recent and not note:
+            say("Для цієї речі фото на моделі вже є або вже робиться. Інший варіант — «🔄 Ще варіант» "
+                "або «стиль що змінити».")
+            return
+        if note:
+            it["model_note"] = note[:1500]
+            save_db(db)
+    model_job(it["id"])
 
 
 def save_model_photo(did, out, used):
@@ -1502,8 +1524,9 @@ def save_model_photo(did, out, used):
     kb = {"inline_keyboard": [[{"text": "🔄 Ще варіант", "callback_data": f"md:{did}"},
                                {"text": "↩ Без моделі", "callback_data": f"um:{did}"}]]}
     tg("sendPhoto", {"chat_id": CHAT, "reply_markup": json.dumps(kb),
-                     "caption": "Фото на моделі ✅ Стоїть першим, реальні фото — далі. Перевірте логотип і колір: "
-                                "якщо щось не так — «🔄 Ще варіант» або «/model що виправити»."},
+                     "caption": ("Фото в стилі ✅" if model_photo.MODE == "product" else "Фото на моделі ✅")
+                                + " Стоїть першим, реальні фото — далі. Перевірте логотип і колір: "
+                                "якщо щось не так — «🔄 Ще варіант» або «стиль що виправити»."},
        {"photo": ("model.jpg", (PHOTO_DIR / name).read_bytes())}, timeout=120)
     if it.get("msg"):
         try:
@@ -1558,7 +1581,9 @@ def worker():
     while True:
         g = WORK.get()
         try:
-            if "model" in g and "photos" not in g and "olx" not in g:
+            if "model_last" in g:
+                model_last(g["model_last"])
+            elif "model" in g and "photos" not in g and "olx" not in g:
                 model_job(g["model"])
             elif "rebg" in g:
                 rebg(g["rebg"])
@@ -1732,6 +1757,11 @@ def main():
                     g = groups[order[-1]]  # текст — підпис до останньої речі
                     g["captions"].append(rest)
                     g["ts"] = time.time()
+                elif rest and MODEL_TAG.match(rest):
+                    # «стиль [деталі]» окремим повідомленням — фото на моделі для останньої речі
+                    # (через чергу: якщо посилання OLX ще обробляється, спершу дочекаємося його)
+                    WORK.put({"model_last": MODEL_TAG.match(rest).group(1).strip()})
+                    say("Прийняв «стиль»: зроблю фото на моделі для останньої речі.")
                 elif rest:
                     say("Спершу надішліть фото. /help — як користуватися.")
         try:

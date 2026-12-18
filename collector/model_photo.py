@@ -20,6 +20,7 @@ import base64, io, json, os, pathlib, time, urllib.error, urllib.request
 
 from PIL import Image
 
+DEFAULT_STYLE = pathlib.Path(__file__).resolve().parent.parent / "backgrounds" / "style_default.jpg"  # Mammut на бетоні
 STYLE_DIR = pathlib.Path(os.path.expanduser(os.environ.get("STYLE_DIR", "~/olx-style")))
 MAX_STYLE = 3
 MAX_ITEM = 4  # скільки фото речі бачить модель
@@ -52,11 +53,50 @@ Output a single image, aspect ratio {aspect}.
 Details about the GARMENT from the seller (trust these over your guesses):
 {details}"""
 
+# product (за замовчуванням) — річ БЕЗ людини, точно як на еталоні (фон, світло, ракурс, розкладка);
+# model — людина в речі. Змінна MODEL_MODE у ~/.olx-env.
+MODE = os.environ.get("MODEL_MODE", "product").strip().lower()
+
+PROMPT_PRODUCT = """You are a professional product photographer and retoucher for a clothing shop.
+
+The images labelled STYLE are the reference product photo. The images labelled GARMENT show the exact
+second-hand item for sale (often a seller's phone photo with clutter around it).
+
+Create ONE new photorealistic product photo of the GARMENT that looks like it was shot in the same
+photo session as the STYLE image: think of it as taking the STYLE photo and swapping the item in it
+for the GARMENT. Copy from STYLE exactly: background and surface, lighting and shadows, camera angle and
+distance, how the item is laid out / folded / hung, position and size of the item in the frame,
+empty space around it, colour grading and overall mood.
+No person, no hands, no mannequin and no other objects unless the STYLE image has them.
+Take ONLY the photographic style from STYLE: never copy its item, brand, logo, colour or details.
+
+The target look (follow it even if a STYLE image differs slightly):
+- flat lay shot straight from above, camera exactly perpendicular, no perspective distortion;
+- the garment is neatly laid out and symmetrical: zipped/buttoned up, collar or hood arranged at the top,
+  sleeves laid straight down along the sides with a small gap from the body, no wrinkles from handling;
+- centred, filling about 80-85% of the frame height, even empty margins on all sides;
+- background: smooth light grey concrete floor with a subtle natural texture, no seams, no other objects;
+- soft diffused daylight from above, very soft natural shadow around the edges, true neutral colours,
+  slightly matte editorial look, sharp fabric detail.
+
+The GARMENT must stay exactly the same:
+- same colour and shade, same fabric and texture, same cut and length;
+- same seams, cuffs, collar, hood, zips, buttons, pockets;
+- same logos, prints and labels, same size and same position. Do not invent, add, remove,
+  translate or move any logo or text. If a logo is unreadable, keep it small and blurred, never invent letters.
+If the GARMENT is a set (for example thermal top and leggings), show the whole set the way STYLE would.
+No text, captions, watermarks, frames or collages. Output a single image, aspect ratio {aspect}.
+
+Details about the GARMENT from the seller (trust these over your guesses):
+{details}"""
+
 PERSON = {"m": "The model is a man.", "w": "The model is a woman.", "u": ""}
 
 
 def style_paths():
-    return sorted(STYLE_DIR.glob("*.jpg"))[:MAX_STYLE] if STYLE_DIR.exists() else []
+    """Ваші еталони (/stil), а якщо їх немає — вбудований еталон (Mammut на сірому бетоні)."""
+    own = sorted(STYLE_DIR.glob("*.jpg"))[:MAX_STYLE] if STYLE_DIR.exists() else []
+    return own or ([DEFAULT_STYLE] if DEFAULT_STYLE.exists() else [])
 
 
 def add_style(im):
@@ -104,13 +144,16 @@ def _post(model, key, body):
 def build_prompt(details, gender=None, styles=True, web_styles=None, web_items=None):
     """Текст запиту. Його ж бот надсилає вам для ручного запуску в додатку Gemini.
     web_styles/web_items — для браузера: усі фото прикріплюються разом, тож порядок пояснюємо словами."""
-    t = PROMPT.format(person=PERSON.get(gender or "u", ""), aspect=ASPECT, details=(details or "—").strip()[:1500])
+    det = (details or "—").strip()[:1500]
+    t = (PROMPT_PRODUCT.format(aspect=ASPECT, details=det) if MODE == "product"
+         else PROMPT.format(person=PERSON.get(gender or "u", ""), aspect=ASPECT, details=det))
     if web_items:
         order = (f"The first {web_styles} attached image(s) are STYLE, the next {web_items} are GARMENT."
                  if web_styles else f"All {web_items} attached image(s) are GARMENT.")
         t = "Generate an image (do not just describe it). " + order + "\n\n" + t
     if not styles:
-        t += "\nNo STYLE images: make a clean studio photo, soft daylight, light grey seamless background, full body."
+        t += ("\nNo STYLE images: make a clean studio photo, soft daylight, light grey seamless background"
+              + (", full body." if MODE != "product" else ", item laid flat and centred."))
     return t
 
 
