@@ -101,9 +101,14 @@ def _post(model, key, body):
         return json.loads(r.read())
 
 
-def build_prompt(details, gender=None, styles=True):
-    """Текст запиту. Його ж бот надсилає вам для ручного запуску в додатку Gemini."""
+def build_prompt(details, gender=None, styles=True, web_styles=None, web_items=None):
+    """Текст запиту. Його ж бот надсилає вам для ручного запуску в додатку Gemini.
+    web_styles/web_items — для браузера: усі фото прикріплюються разом, тож порядок пояснюємо словами."""
     t = PROMPT.format(person=PERSON.get(gender or "u", ""), aspect=ASPECT, details=(details or "—").strip()[:1500])
+    if web_items:
+        order = (f"The first {web_styles} attached image(s) are STYLE, the next {web_items} are GARMENT."
+                 if web_styles else f"All {web_items} attached image(s) are GARMENT.")
+        t = "Generate an image (do not just describe it). " + order + "\n\n" + t
     if not styles:
         t += "\nNo STYLE images: make a clean studio photo, soft daylight, light grey seamless background, full body."
     return t

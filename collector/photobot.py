@@ -45,6 +45,8 @@
   PHOTO_BG_AUTO       1 — автоматично міняти фон на першому фото нових речей (за замовчуванням вимкнено)
   EUR_PER_KG          тариф доставки Вінниця → Європа, €/кг (за замовчуванням 11.5) — лише для відповіді в чаті
   PACK_G              запас на пакування, г (за замовчуванням 150)
+  MODEL_VIA           browser (за замовчуванням) — фото на моделі через вашу підписку Gemini у Chrome
+                      (розширення vinted-ext, файл gemini.js), запасний шлях — API; api — одразу через API
   PHOTO_MODEL_AUTO    0 — НЕ робити фото «на моделі» автоматично (за замовчуванням кожна нова річ його отримує)
 
 Фото «на моделі» (ШІ, Gemini) — ВИНЯТОК із правила вище, лише на вашу вимогу і лише як ОКРЕМЕ перше фото:
@@ -63,6 +65,7 @@ from PIL import Image, ImageFilter, ImageOps, ImageStat
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import model_photo  # noqa: E402  фото «на моделі» (Gemini)
+import gemini_jobs  # noqa: E402  те саме через вашу підписку Gemini у Chrome
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -90,6 +93,8 @@ USE_BG = os.environ.get("PHOTO_BG", "1") != "0"
 # Автозаміна фону на першому фото нових речей — вимкнена: монтаж видно. Фон — лише кнопкою «🖼 Замінити фон».
 AUTO_BG = os.environ.get("PHOTO_BG_AUTO", "0") == "1"
 AUTO_MODEL = os.environ.get("PHOTO_MODEL_AUTO", "1") != "0"  # за замовчуванням увімкнено
+# browser — спершу ваша підписка Gemini у Chrome (розширення vinted-ext), потім API; api — лише API
+MODEL_VIA = os.environ.get("MODEL_VIA", "browser").strip().lower()
 # «#модель …» у підписі / поруч із посиланням OLX: зробити фото на моделі, текст після — деталі речі
 MODEL_TAG = re.compile(r"(?:^|(?<=\s))[#/](?:модель|model)(?:@\w+)?(?![\w-])[ \t:,-]*(.*)", re.I | re.S)
 STYLE_CMD = re.compile(r"\s*/(stil|style|стиль)(?:@\w+)?\b", re.I)
@@ -1426,31 +1431,56 @@ _API_FAIL = {"ts": 0}  # коли API востаннє не дав картин�
 
 
 def model_job(did, auto=False):
-    """«👗 На моделі»: нове перше фото — людина в цій речі в стилі еталонів /stil (Gemini).
-    Повторне натискання робить новий варіант замість попереднього. Реальні фото не змінюються."""
+    """«👗 На моделі»: нове перше фото — людина в цій речі в стилі еталонів /stil.
+    Основний шлях — ваша підписка Gemini Pro у Chrome (gemini_jobs.py + розширення), запасний — Gemini API,
+    останній — пакет для ручного запуску. Повторне натискання — новий варіант. Реальні фото не змінюються."""
     with DB_LOCK:
         item = next((i for i in load_db()["items"] if i["id"] == did), None)
     if not item:
         say("Цієї речі вже немає.")
         return
     srcs = [PHOTO_DIR / r["orig"] for r in item["photos"] if r.get("engine") != "model" and not r.get("keep")]
-    srcs = [p for p in srcs if p.exists()]
+    srcs = [p for p in srcs if p.exists()][:model_photo.MAX_ITEM]
     if not srcs:
         say("Немає фото самої речі на комп'ютері (лише бирки або фото вже видалені).")
         return
-    if not model_photo.style_paths():
+    styles = model_photo.style_paths()
+    if not styles and not auto:
         say("Еталону стилю ще немає (/stil), роблю студійне фото на світлому фоні.")
-    try:
-        out, used = model_photo.generate(GEMINI_KEY, [Image.open(p).convert("RGB") for p in srcs],
-                                         model_photo.details_of(item), item.get("gender"), log=log)
-    except Exception as e:
-        log("model:", e)
-        if auto and time.time() - _API_FAIL["ts"] < 12 * 3600:
-            say("Фото на моделі: Gemini API знову не дав картинку. Пакет для додатку Gemini — кнопка «👗 На моделі» під карткою.")
+    item_ims = [Image.open(p).convert("RGB") for p in srcs]
+    details = model_photo.details_of(item)
+
+    def via_api(why_browser=None):
+        if why_browser:
+            log("model (браузер):", why_browser)
+        try:
+            if not GEMINI_KEY:
+                raise RuntimeError("немає GEMINI_API_KEY")
+            out, used = model_photo.generate(GEMINI_KEY, item_ims, details, item.get("gender"), log=log)
+        except Exception as e:
+            log("model (API):", e)
+            why = (f"браузер: {why_browser}; " if why_browser else "") + f"API: {e}"
+            if auto and time.time() - _API_FAIL["ts"] < 12 * 3600:
+                say("Фото на моделі не вийшло (" + why[:200] + "). Спробувати ще раз — «👗 На моделі» під карткою.")
+                return
+            _API_FAIL["ts"] = time.time()
+            manual_model_pack(item, srcs, why)
             return
-        _API_FAIL["ts"] = time.time()
-        manual_model_pack(item, srcs, str(e))
-        return
+        save_model_photo(did, out, used)
+
+    if MODEL_VIA == "browser":
+        prompt = model_photo.build_prompt(details, item.get("gender"), bool(styles), web_styles=len(styles),
+                                          web_items=len(item_ims))
+        gemini_jobs.submit(did, prompt, [Image.open(p) for p in styles], item_ims,
+                           on_ok=lambda im: save_model_photo(did, im, "gemini-web"), on_fail=via_api)
+        if not auto:
+            say("Роблю фото на моделі в Gemini (ваша підписка, Chrome на цьому комп'ютері), це 1–3 хвилини…")
+    else:
+        via_api()
+
+
+def save_model_photo(did, out, used):
+    """Поставити ШІ-фото першим (замість попереднього ШІ-фото) і надіслати в чат."""
     out.thumbnail((MAX_SIDE, MAX_SIDE))
     name = f"{did}/m{int(time.time()) % 1000000}.jpg"
     (PHOTO_DIR / name).write_bytes(jpeg(out, 92))
@@ -1465,7 +1495,10 @@ def model_job(did, auto=False):
         save_db(db)
         for r in old:
             (PHOTO_DIR / r["orig"]).unlink(missing_ok=True)
-        publish("photo-drafts")
+        try:
+            publish("photo-drafts")
+        except Exception as e:
+            log("publish:", e)
     kb = {"inline_keyboard": [[{"text": "🔄 Ще варіант", "callback_data": f"md:{did}"},
                                {"text": "↩ Без моделі", "callback_data": f"um:{did}"}]]}
     tg("sendPhoto", {"chat_id": CHAT, "reply_markup": json.dumps(kb),
