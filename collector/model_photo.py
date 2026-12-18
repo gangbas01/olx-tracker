@@ -98,19 +98,25 @@ front photo. If the back is not visible in the GARMENT photos, reconstruct it pl
 same colour, fabric, quilting/seam pattern, collar, cuffs and hem; keep the back plain and do NOT invent logos,
 prints or labels that are not visible in the GARMENT photos (a sleeve patch seen on the front may show on the
 sleeve)."""),
-    "detail": ("style_detail.jpg", """EXTRA CARD - DETAIL CLOSE-UP. Show a close-up of the upper front of the GARMENT,
-shot from above at a slight angle, cropped like the STYLE image (here the STYLE image shows the wanted composition):
-collar and its lining, zip puller, chest logo and sleeve patch, fabric texture sharp and clearly visible.
-Same concrete background and light. Logos and patches exactly as on the GARMENT photos, same colour and position;
-never invent text."""),
+    "detail": ("style_detail.jpg", """EXTRA CARD - DETAIL CLOSE-UP of: {focus}.
+Shot from above at a slight angle, cropped close like the STYLE image (here the STYLE image shows the wanted
+composition and closeness), the detail big and sharp, with part of the garment around it for context, fabric
+texture clearly visible. Same concrete background and light. The detail must look exactly as on the GARMENT
+photos: same shape, colour, material and position; logos, patches and text never invented or changed."""),
 }
 SHOT_DIR = pathlib.Path(__file__).resolve().parent.parent / "backgrounds"
 
 
+def shot_base(shot):
+    """detail2 → detail."""
+    return "detail" if str(shot).startswith("detail") else shot
+
+
 def shot_refs(shot):
     """Еталон композиції для додаткової картки (вбудований приклад), або [] для головного фото."""
-    if shot in SHOTS and (SHOT_DIR / SHOTS[shot][0]).exists():
-        return [SHOT_DIR / SHOTS[shot][0]]
+    b = shot_base(shot)
+    if b in SHOTS and (SHOT_DIR / SHOTS[b][0]).exists():
+        return [SHOT_DIR / SHOTS[b][0]]
     return []
 
 
@@ -165,14 +171,14 @@ def _post(model, key, body):
         return json.loads(r.read())
 
 
-def build_prompt(details, gender=None, styles=True, web_styles=None, web_items=None, shot="front"):
+def build_prompt(details, gender=None, styles=True, web_styles=None, web_items=None, shot="front", focus=""):
     """Текст запиту. Його ж бот надсилає вам для ручного запуску в додатку Gemini.
     web_styles/web_items — для браузера: усі фото прикріплюються разом, тож порядок пояснюємо словами."""
     det = (details or "—").strip()[:1500]
     t = (PROMPT_PRODUCT.format(aspect=ASPECT, details=det) if MODE == "product"
          else PROMPT.format(person=PERSON.get(gender or "u", ""), aspect=ASPECT, details=det))
-    if shot in SHOTS:
-        t = SHOTS[shot][1] + "\nThe first GARMENT image may be an already made styled front photo of this exact item: " \
+    if shot_base(shot) in SHOTS:
+        t = SHOTS[shot_base(shot)][1].replace("{focus}", focus or "collar, zip puller, chest logo and sleeve patch") + "\nThe first GARMENT image may be an already made styled front photo of this exact item: " \
             "keep colours and details consistent with it.\n\n" + t
     if web_items:
         order = (f"The first {web_styles} attached image(s) are STYLE, the next {web_items} are GARMENT."
@@ -184,13 +190,13 @@ def build_prompt(details, gender=None, styles=True, web_styles=None, web_items=N
     return t
 
 
-def generate(key, item_images, details, gender=None, log=print, shot="front"):
+def generate(key, item_images, details, gender=None, log=print, shot="front", focus=""):
     """item_images — PIL-фото речі (перше — річ цілком). Повертає (PIL, назва моделі).
     Без еталонів стилю — студійне фото на світлому фоні."""
     if not key:
         raise RuntimeError("немає GEMINI_API_KEY у ~/.olx-env")
     styles = [Image.open(p) for p in (shot_refs(shot) or style_paths())]
-    parts = [{"text": build_prompt(details, gender, bool(styles), shot=shot)}]
+    parts = [{"text": build_prompt(details, gender, bool(styles), shot=shot, focus=focus)}]
     for k, im in enumerate(styles, 1):
         parts += [{"text": f"STYLE {k}:"}, _part(im)]
     for k, im in enumerate(item_images[:MAX_ITEM], 1):
