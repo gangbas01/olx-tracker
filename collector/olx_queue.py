@@ -134,6 +134,10 @@ def serve(on_done):
                 return self._send(200, get_queue())
             if self.path.startswith("/ext/version"):  # розширення саме перезавантажується, коли файли змінились
                 return self._send(200, {"hash": ext_hash()})
+            if self.path.startswith("/gemini/ping"):  # вкладка Gemini жива (навіть коли зайнята задачею)
+                import gemini_jobs
+                gemini_jobs.ping()
+                return self._send(200, {"ok": True})
             if self.path.startswith("/gemini/next"):  # фото на моделі через браузер (gemini_jobs.py)
                 import gemini_jobs
                 return self._send(200, {"job": gemini_jobs.next_job()})

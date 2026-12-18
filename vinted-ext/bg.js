@@ -15,7 +15,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
 /* Фото на моделі через вашу підписку Gemini (gemini.js): задачі від бота, результат боту, завантаження картинки. */
 const toDataUrl = b => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result)); fr.readAsDataURL(b) });
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
-  if (!m || !["next", "result", "fail", "img"].includes(m.gem)) return;
+  if (!m || !["next", "ping", "result", "fail", "img", "claim"].includes(m.gem)) return;
   if (!sender.url || !sender.url.startsWith("https://gemini.google.com/")) return;
   if (m.gem === "img") {
     if (!/^https:\/\/[\w.-]*(googleusercontent|google)\.com\//.test(m.url || "")) { reply({ ok: false }); return }
@@ -25,7 +25,16 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       .then(d => reply({ ok: true, d }), e => reply({ ok: false, e: String(e) }));
     return true;
   }
-  const post = m.gem !== "next";
+  if (m.gem === "claim") {
+    /* одна робоча вкладка: інші вкладки Gemini, відкриті ботом (#olx-model / ?olx=), закриваємо; ваші чати не чіпаємо */
+    chrome.tabs.query({ url: "https://gemini.google.com/*" }).then(tabs => {
+      const mine = t => /[#?&]olx(-model|=)/.test(t.url || "");
+      tabs.filter(t => t.id !== sender.tab.id && mine(t)).forEach(t => chrome.tabs.remove(t.id));
+      reply({ ok: true });
+    }, e => reply({ ok: false, e: String(e) }));
+    return true;
+  }
+  const post = !["next", "ping"].includes(m.gem);
   fetch(BOT + "gemini/" + m.gem, { method: post ? "POST" : "GET", cache: "no-store",
     headers: { "X-Olx-Ext": "1", "Content-Type": "application/json" }, body: post ? JSON.stringify(m.body || {}) : undefined })
     .then(r => r.ok ? r.json() : Promise.reject(r.status))
