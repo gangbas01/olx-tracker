@@ -8,7 +8,7 @@
 
 Задачі живуть у пам'яті бота: після перезапуску бота незроблені задачі зникають (натисніть «👗 На моделі» ще раз).
 """
-import base64, io, os, threading, time, uuid, webbrowser
+import base64, io, os, pathlib, shutil, subprocess, threading, time, uuid, webbrowser
 
 BROWSER_WAIT = int(os.environ.get("MODEL_BROWSER_WAIT", "420"))  # с: скільки чекати на браузер
 GEMINI_URL = "https://gemini.google.com/app"
@@ -24,6 +24,32 @@ def _b64(im, side=1536):
     return base64.b64encode(b.getvalue()).decode()
 
 
+def chrome_path():
+    """Chrome, а не браузер за замовчуванням: розширення «OLX трекер» стоїть лише в Chrome.
+    CHROME_PATH у ~/.olx-env — якщо Chrome стоїть деінде."""
+    cands = [os.environ.get("CHROME_PATH", "")]
+    for base in (os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"), os.environ.get("LOCALAPPDATA")):
+        if base:
+            cands.append(str(pathlib.Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe"))
+    cands += [shutil.which("chrome") or "", shutil.which("google-chrome") or ""]
+    return next((c for c in cands if c and pathlib.Path(c).exists()), None)
+
+
+def open_gemini():
+    url = GEMINI_URL + "#olx-model"
+    exe = chrome_path()
+    try:
+        if exe:
+            subprocess.Popen([exe, url])
+            return True
+    except Exception:
+        pass
+    try:
+        return webbrowser.open(url)
+    except Exception:
+        return False
+
+
 def submit(did, prompt, style_images, item_images, on_ok, on_fail, open_browser=True):
     """Нова задача для браузера. on_ok(PIL) / on_fail(причина) викликаються з окремого потоку."""
     jid = uuid.uuid4().hex[:10]
@@ -32,10 +58,7 @@ def submit(did, prompt, style_images, item_images, on_ok, on_fail, open_browser=
                      "images": [_b64(i) for i in style_images] + [_b64(i) for i in item_images],
                      "ts": time.time(), "taken": 0, "on_ok": on_ok, "on_fail": on_fail}
     if open_browser and not any(j["taken"] and time.time() - j["taken"] < 60 for j in JOBS.values()):
-        try:
-            webbrowser.open(GEMINI_URL + "#olx-model")
-        except Exception:
-            pass
+        open_gemini()
     return jid
 
 
