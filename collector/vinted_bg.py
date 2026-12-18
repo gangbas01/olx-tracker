@@ -9,6 +9,8 @@
   * тінь — м'яка, навколо речі, як від стельового світла при зйомці згори (без зсуву вбік);
   * НОВИЙ ФОН підганяється під світло оригіналу (яскравість і тепло/холод), а не річ під фон;
   * на фон додається легкий шум камери, як на фото речі.
+Результат — 1200×1600 (3:4): кадр обрізається навколо речі, щоб вона займала ~80% висоти,
+з фону береться центральна частина (масштаб дощок/текстури ближчий до речі, без країв кімнати).
 Друкує частку кадру, яку займає річ. Крупні плани (бирки, блискавки) часто псує — для них лишайте оригінал.
 Найкраще виглядає фон, знятий строго згори, з тієї ж висоти й при тому ж світлі, без сторонніх предметів.
 """
@@ -58,11 +60,45 @@ def _grain(im, orig, alpha):
     return Image.fromarray(np.clip(b + n, 0, 255).astype(np.uint8))
 
 
-def place(src, bgpath, out):
-    im = Image.open(src).convert("RGB")
+OUT = (1200, 1600)   # результат: вертикальний 3:4, як на Vinted, достатньо великий навіть із фото OLX 525×700
+FILL_H = 0.80        # річ займає ~80% висоти кадру (або ~85% ширини, що раніше)
+BG_ZOOM = 0.55       # з фото фону беремо центральну частину: дошки/текстура в масштабі речі, без країв кімнати
+
+
+def _frame(im, a):
+    """Кадр 3:4 навколо речі: річ велика й по центру. Повертає (фото, маска) у розмірі OUT.
+    Те, що виходить за межі оригіналу, заповнюється кольором старого фону — маска там 0, тож видно новий фон."""
     W, H = im.size
-    a = _mask(im)
-    bg = ImageOps.fit(ImageOps.exif_transpose(Image.open(bgpath)).convert("RGB"), (W, H), Image.LANCZOS)
+    box = a.point(lambda v: 255 if v > 128 else 0).getbbox()
+    if not box:
+        return im.resize(OUT, Image.LANCZOS), a.resize(OUT, Image.LANCZOS)
+    x0, y0, x1, y1 = box
+    bw, bh = x1 - x0, y1 - y0
+    ch = max(bh / FILL_H, (bw / 0.85) * OUT[1] / OUT[0])
+    cw = ch * OUT[0] / OUT[1]
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    l, t = int(round(cx - cw / 2)), int(round(cy - ch / 2))
+    r, b = l + int(round(cw)), t + int(round(ch))
+    o = np.asarray(im, dtype=np.float32)
+    m = np.asarray(a) < 20
+    fill = tuple(int(v) for v in (o[m].mean(0) if m.sum() > 100 else o.reshape(-1, 3).mean(0)))
+    canvas = Image.new("RGB", (r - l, b - t), fill)
+    canvas.paste(im, (-l, -t))
+    mask = Image.new("L", (r - l, b - t), 0)
+    mask.paste(a, (-l, -t))
+    return canvas.resize(OUT, Image.LANCZOS), mask.resize(OUT, Image.LANCZOS)
+
+
+def place(src, bgpath, out):
+    im0 = Image.open(src).convert("RGB")
+    a0 = _mask(im0)
+    im, a = _frame(im0, a0)
+    W, H = im.size
+    bgi = ImageOps.exif_transpose(Image.open(bgpath)).convert("RGB")
+    bw, bh = bgi.size
+    zw, zh = int(bw * BG_ZOOM), int(bh * BG_ZOOM)
+    bgi = bgi.crop(((bw - zw) // 2, (bh - zh) // 2, (bw + zw) // 2, (bh + zh) // 2))
+    bg = ImageOps.fit(bgi, (W, H), Image.LANCZOS)
     bg = _match_light(bg, im, a)
     bg = _grain(bg, im, a)
     # тінь: широка ледь помітна + вузька контактна під краєм, без зсуву
@@ -74,8 +110,8 @@ def place(src, bgpath, out):
     bg = Image.fromarray(b.astype(np.uint8))
     bg.paste(im, (0, 0), a)
     bg.save(out, "JPEG", quality=92)
-    hist = a.histogram()
-    return round(sum(hist[128:]) / (W * H), 3)
+    hist = a0.histogram()  # частка речі в ОРИГІНАЛЬНОМУ кадрі — для перевірки якості вирізки
+    return round(sum(hist[128:]) / (im0.width * im0.height), 3)
 
 
 if __name__ == "__main__":
