@@ -48,19 +48,56 @@
     return new File([u8], `olx_${i + 1}.jpg`, { type: "image/jpeg" });
   };
 
-  async function attach(editor, files) {
-    const before = qa(PREVIEW).length;
+  /* Скільки фото вже прикріплено: будь-які прев'ю (blob:/data: картинки поза відповідями) або назви наших файлів */
+  const attached = () => {
+    const imgs = [...document.querySelectorAll("img")].filter(i => /^(blob|data):/.test(i.src) &&
+      !i.closest("model-response, user-query, message-content") && i.offsetParent !== null);
+    const names = (document.body.innerText.match(/olx_\d+\.jpg/g) || []).length;
+    return Math.max(imgs.length, qa(PREVIEW).length, names);
+  };
+  const UPLOAD_BTN = ['button[aria-label*="upload" i]', 'button[aria-label*="завантаж" i]', 'button[aria-label*="загруз" i]',
+    'button[aria-label*="add files" i]', 'button[aria-label*="додати" i]', 'button[aria-label*="добав" i]',
+    'button[aria-label*="прикріп" i]', 'button[aria-label*="прикреп" i]', 'button[aria-label*="attach" i]',
+    'uploader button', '.upload-card-button'];
+  const ITEM_RE = /upload files|завантажити файли|загрузить файлы|файли|файлы|files|фото|photos/i;
+  const diag = () => {
+    const labels = [...document.querySelectorAll("button[aria-label]")].map(b => b.getAttribute("aria-label")).filter(Boolean);
+    return "кнопки: " + [...new Set(labels)].slice(0, 25).join(" | ") + "; input[file]: " +
+      document.querySelectorAll('input[type="file"]').length;
+  };
+
+  async function attach(editor, files, b64s) {
+    const before = attached(), need = before + 1;
+    const viaInput = inp => { const dt = new DataTransfer(); files.forEach(f => dt.items.add(f)); inp.files = dt.files;
+      inp.dispatchEvent(new Event("input", { bubbles: true })); inp.dispatchEvent(new Event("change", { bubbles: true })) };
+    /* 1) вставка, як Ctrl+V */
     const dt = new DataTransfer(); files.forEach(f => dt.items.add(f));
     editor.focus();
     editor.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
-    let ok = await waitFor(() => qa(PREVIEW).length >= before + files.length, 20000);
-    if (ok) return true;
-    /* запасний спосіб — «перетягування» файлів у поле вводу */
+    if (await waitFor(() => attached() >= need, 8000)) return true;
+    /* 2) приховане поле вибору файлів, якщо вже є */
+    let inp = document.querySelector('input[type="file"]');
+    if (inp) { viaInput(inp); if (await waitFor(() => attached() >= need, 8000)) return true }
+    /* 3) «+» → «Завантажити файли»: вікно вибору не відкриється, gemini_main.js підставить наші фото */
+    document.dispatchEvent(new CustomEvent("olx-arm-files", { detail: JSON.stringify(b64s) }));
+    const btn = q(UPLOAD_BTN);
+    if (btn) {
+      btn.click();
+      await sleep(1200);
+      inp = document.querySelector('input[type="file"]');
+      const item = [...document.querySelectorAll('[role="menuitem"], .mat-mdc-menu-item, button')]
+        .find(b => b.offsetParent !== null && ITEM_RE.test(b.innerText || b.getAttribute("aria-label") || "") && b !== btn);
+      if (item) item.click(); else if (inp) inp.click();
+      if (await waitFor(() => attached() >= need, 15000)) return true;
+      inp = document.querySelector('input[type="file"]');
+      if (inp) { viaInput(inp); if (await waitFor(() => attached() >= need, 10000)) return true }
+    }
+    /* 4) «перетягування» у поле вводу */
     const dt2 = new DataTransfer(); files.forEach(f => dt2.items.add(f));
     for (const type of ["dragenter", "dragover", "drop"])
       editor.dispatchEvent(new DragEvent(type, { dataTransfer: dt2, bubbles: true, cancelable: true }));
-    ok = await waitFor(() => qa(PREVIEW).length >= before + 1, 20000);
-    return !!ok;
+    if (await waitFor(() => attached() >= need, 10000)) return true;
+    throw new Error("Gemini не прийняв фото (" + diag() + ")");
   }
 
   function typeText(editor, text) {
@@ -96,7 +133,7 @@
     if (!editor) throw new Error("не знайшов поле вводу Gemini (можливо, треба увійти в акаунт)");
     show("прикріплюю фото…");
     const files = job.images.map(b64File);
-    if (!await attach(editor, files)) throw new Error("Gemini не прийняв фото");
+    await attach(editor, files, job.images);
     await sleep(1500);
     typeText(editor, job.prompt);
     await sleep(800);
@@ -116,10 +153,14 @@
     return await grab(img);
   }
 
+  /* «я тут» для бота кожні 10 с, навіть поки малюється картинка: тоді бот не відкриває ще одну вкладку */
+  setInterval(() => { if (on) ask("ping") }, 10000);
+  if (on) { ask("ping"); ask("claim") }
+
   async function loop() {
     while (true) {
       await sleep(5000);
-      if (!on || busy || document.hidden && !location.hash.includes("olx-model")) continue;
+      if (!on || busy) continue;
       const r = await ask("next");
       if (!r.ok) { show("бот на цьому комп'ютері не відповідає"); continue }
       const job = r.d && r.d.job;

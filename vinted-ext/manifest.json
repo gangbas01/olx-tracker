@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "OLX трекер: черга продавцям і чернетки Vinted",
-  "version": "1.3",
+  "version": "1.5",
   "description": "На www.olx.ua — черга «Запит у черзі» з трекера: список і «Почати» (пише продавцям лише після натиску). На Vinted «Продати» — кнопка «Із черги» для чернетки (зберігаєте ви). На gemini.google.com — фото речей «на моделі» через вашу підписку (лише у вкладці, яку відкрив бот).",
   "content_scripts": [
     {
@@ -45,9 +45,20 @@
         "gemini.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://gemini.google.com/*"
+      ],
+      "js": [
+        "gemini_main.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
     }
   ],
   "permissions": [
+    "alarms",
     "storage"
   ],
   "host_permissions": [

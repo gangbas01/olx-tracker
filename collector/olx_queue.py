@@ -98,6 +98,17 @@ def pending_age():
         return None
 
 
+def ext_hash():
+    """Відбиток файлів розширення vinted-ext: змінився після git pull — розширення перезавантажує себе саме."""
+    import hashlib
+    h = hashlib.sha1()
+    d = pathlib.Path(__file__).resolve().parent.parent / "vinted-ext"
+    for f in sorted(d.glob("*")):
+        if f.is_file():
+            h.update(f.name.encode() + f.read_bytes())
+    return h.hexdigest()[:16]
+
+
 def serve(on_done, on_collect=None):
     """HTTP-сервер для розширення. on_done(result) викликається у фоні після /done."""
 
@@ -119,7 +130,9 @@ def serve(on_done, on_collect=None):
         def do_GET(self):
             # Кнопка «Збір OLX» у трекері (простий запит без спеціальних заголовків): лише з сайту трекера
             if self.path.startswith("/collect") and on_collect:
-                if self.headers.get("Origin") == "https://gangbas01.github.io":
+                # no-cors GET не шле Origin, тому дивимось і на Referer
+                src = self.headers.get("Origin") or self.headers.get("Referer") or ""
+                if src.startswith("https://gangbas01.github.io"):
                     threading.Thread(target=on_collect, daemon=True).start()
                     return self._send(200, {"ok": True})
                 return self._send(403, {"error": "forbidden"})
@@ -127,6 +140,12 @@ def serve(on_done, on_collect=None):
                 return self._send(403, {"error": "forbidden"})
             if self.path.startswith("/queue"):
                 return self._send(200, get_queue())
+            if self.path.startswith("/ext/version"):  # розширення саме перезавантажується, коли файли змінились
+                return self._send(200, {"hash": ext_hash()})
+            if self.path.startswith("/gemini/ping"):  # вкладка Gemini жива (навіть коли зайнята задачею)
+                import gemini_jobs
+                gemini_jobs.ping()
+                return self._send(200, {"ok": True})
             if self.path.startswith("/gemini/next"):  # фото на моделі через браузер (gemini_jobs.py)
                 import gemini_jobs
                 return self._send(200, {"job": gemini_jobs.next_job()})
