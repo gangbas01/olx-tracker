@@ -13,6 +13,7 @@ import base64, io, os, pathlib, shutil, subprocess, threading, time, uuid, webbr
 BROWSER_WAIT = int(os.environ.get("MODEL_BROWSER_WAIT", "420"))  # с: скільки чекати на браузер
 GEMINI_URL = "https://gemini.google.com/app"
 LOCK = threading.RLock()
+LAST_POLL = {"ts": 0}  # коли вкладка Gemini востаннє питала задачу: жива — нову не відкриваємо
 JOBS = {}  # job_id -> {"did", "prompt", "images": [b64], "ts", "taken", "on_ok", "on_fail"}
 
 
@@ -57,7 +58,7 @@ def submit(did, prompt, style_images, item_images, on_ok, on_fail, open_browser=
         JOBS[jid] = {"did": did, "prompt": prompt, "n_style": len(style_images),
                      "images": [_b64(i) for i in style_images] + [_b64(i) for i in item_images],
                      "ts": time.time(), "taken": 0, "on_ok": on_ok, "on_fail": on_fail}
-    if open_browser and not any(j["taken"] and time.time() - j["taken"] < 60 for j in JOBS.values()):
+    if open_browser and time.time() - LAST_POLL["ts"] > 30:
         open_gemini()
     return jid
 
@@ -66,6 +67,7 @@ def next_job():
     """Для розширення: найстаріша незайнята задача (або зайнята, але покинута >3 хв тому)."""
     with LOCK:
         now = time.time()
+        LAST_POLL["ts"] = now
         for jid, j in sorted(JOBS.items(), key=lambda x: x[1]["ts"]):
             if not j["taken"] or now - j["taken"] > 180:
                 j["taken"] = now
