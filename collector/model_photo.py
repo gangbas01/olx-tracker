@@ -20,6 +20,7 @@ import base64, io, json, os, pathlib, time, urllib.error, urllib.request
 
 from PIL import Image
 
+DEFAULT_STYLE = pathlib.Path(__file__).resolve().parent.parent / "backgrounds" / "style_default.jpg"  # Mammut на бетоні
 STYLE_DIR = pathlib.Path(os.path.expanduser(os.environ.get("STYLE_DIR", "~/olx-style")))
 MAX_STYLE = 3
 MAX_ITEM = 4  # скільки фото речі бачить модель
@@ -67,6 +68,16 @@ for the GARMENT. Copy from STYLE exactly: background and surface, lighting and s
 distance, how the item is laid out / folded / hung, position and size of the item in the frame,
 empty space around it, colour grading and overall mood.
 No person, no hands, no mannequin and no other objects unless the STYLE image has them.
+Take ONLY the photographic style from STYLE: never copy its item, brand, logo, colour or details.
+
+The target look (follow it even if a STYLE image differs slightly):
+- flat lay shot straight from above, camera exactly perpendicular, no perspective distortion;
+- the garment is neatly laid out and symmetrical: zipped/buttoned up, collar or hood arranged at the top,
+  sleeves laid straight down along the sides with a small gap from the body, no wrinkles from handling;
+- centred, filling about 80-85% of the frame height, even empty margins on all sides;
+- background: smooth light grey concrete floor with a subtle natural texture, no seams, no other objects;
+- soft diffused daylight from above, very soft natural shadow around the edges, true neutral colours,
+  slightly matte editorial look, sharp fabric detail.
 
 The GARMENT must stay exactly the same:
 - same colour and shade, same fabric and texture, same cut and length;
@@ -83,7 +94,9 @@ PERSON = {"m": "The model is a man.", "w": "The model is a woman.", "u": ""}
 
 
 def style_paths():
-    return sorted(STYLE_DIR.glob("*.jpg"))[:MAX_STYLE] if STYLE_DIR.exists() else []
+    """Ваші еталони (/stil), а якщо їх немає — вбудований еталон (Mammut на сірому бетоні)."""
+    own = sorted(STYLE_DIR.glob("*.jpg"))[:MAX_STYLE] if STYLE_DIR.exists() else []
+    return own or ([DEFAULT_STYLE] if DEFAULT_STYLE.exists() else [])
 
 
 def add_style(im):

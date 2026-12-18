@@ -1296,7 +1296,7 @@ def handle_text(text):
     if STYLE_CMD.match(t):
         if re.search(r"очист|скин|clear|reset|видал|удал", t, re.I):
             model_photo.clear_style()
-            say("Еталони стилю видалено. Без них фото на моделі — студійне, на світлому фоні.")
+            say("Ваші еталони стилю видалено. Тепер працює вбудований: Mammut на сірому бетоні, вид згори.")
         else:
             n = len(model_photo.style_paths())
             say(f"Еталонів стилю зараз: {n} з {model_photo.MAX_STYLE}.\n"
@@ -1447,8 +1447,6 @@ def model_job(did, auto=False):
         say("Немає фото самої речі на комп'ютері (лише бирки або фото вже видалені).")
         return
     styles = model_photo.style_paths()
-    if not styles and not auto:
-        say("Еталону стилю ще немає (/stil), роблю студійне фото на світлому фоні.")
     item_ims = [Image.open(p).convert("RGB") for p in srcs]
     details = model_photo.details_of(item)
 
@@ -1476,7 +1474,8 @@ def model_job(did, auto=False):
         gemini_jobs.submit(did, prompt, [Image.open(p) for p in styles], item_ims,
                            on_ok=lambda im: save_model_photo(did, im, "gemini-web"), on_fail=via_api)
         if not auto:
-            say("Роблю фото на моделі в Gemini (ваша підписка, Chrome на цьому комп'ютері), це 1–3 хвилини…")
+            say(("Роблю фото в стилі еталону" if model_photo.MODE == "product" else "Роблю фото на моделі")
+                + " в Gemini (ваша підписка, Chrome на цьому комп'ютері), це 1–3 хвилини…")
     else:
         via_api()
 
@@ -1525,8 +1524,9 @@ def save_model_photo(did, out, used):
     kb = {"inline_keyboard": [[{"text": "🔄 Ще варіант", "callback_data": f"md:{did}"},
                                {"text": "↩ Без моделі", "callback_data": f"um:{did}"}]]}
     tg("sendPhoto", {"chat_id": CHAT, "reply_markup": json.dumps(kb),
-                     "caption": "Фото на моделі ✅ Стоїть першим, реальні фото — далі. Перевірте логотип і колір: "
-                                "якщо щось не так — «🔄 Ще варіант» або «/model що виправити»."},
+                     "caption": ("Фото в стилі ✅" if model_photo.MODE == "product" else "Фото на моделі ✅")
+                                + " Стоїть першим, реальні фото — далі. Перевірте логотип і колір: "
+                                "якщо щось не так — «🔄 Ще варіант» або «стиль що виправити»."},
        {"photo": ("model.jpg", (PHOTO_DIR / name).read_bytes())}, timeout=120)
     if it.get("msg"):
         try:
