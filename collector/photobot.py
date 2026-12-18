@@ -1574,7 +1574,50 @@ def unmodel(did):
     return True
 
 
-WORK = queue.Queue()  # готові альбоми: обробляються по одному у фоні, бот тим часом приймає нові
+PENDING_JOBS = pathlib.Path.home() / ".olx-photobot-jobs.json"  # незроблені задачі: переживають перезапуск бота
+
+
+class _Work(queue.Queue):
+    """Черга задач, яка зберігається на диск: якщо бот перезапустили посеред обробки
+    (оновлення, збій, вимкнення), після старту він доробить посилання/альбоми, а не загубить їх мовчки."""
+
+    def _save(self, jobs):
+        try:
+            PENDING_JOBS.write_text(json.dumps(jobs, ensure_ascii=False), encoding="utf-8")
+        except Exception as e:
+            log("jobs:", e)
+
+    def _load(self):
+        try:
+            return json.loads(PENDING_JOBS.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+
+    def put(self, item, block=True, timeout=None, persist=True):
+        if persist:
+            item = dict(item, _k=item.get("_k") or uuid.uuid4().hex[:8])
+            with DB_LOCK:
+                jobs = self._load()
+                if not any(j.get("_k") == item["_k"] for j in jobs):
+                    self._save(jobs + [item])
+        super().put(item, block, timeout)
+
+    def finished(self, item):
+        with DB_LOCK:
+            self._save([j for j in self._load() if j.get("_k") != item.get("_k")])
+
+    def resume(self):
+        # задача, на якій бот падав уже тричі, — викидаємо, щоб не падати по колу
+        jobs = [dict(j, _tries=j.get("_tries", 0) + 1) for j in self._load() if isinstance(j, dict)]
+        jobs = [j for j in jobs if j["_tries"] <= 3]
+        with DB_LOCK:
+            self._save(jobs)
+        for j in jobs:
+            super().put(j)
+        return len(jobs)
+
+
+WORK = _Work()  # готові альбоми: обробляються по одному у фоні, бот тим часом приймає нові
 
 
 def worker():
@@ -1612,6 +1655,7 @@ def worker():
                 except Exception as e2:
                     log("expire:", e2)
         finally:
+            WORK.finished(g)
             WORK.task_done()
 
 
@@ -1629,6 +1673,9 @@ def main():
         {"command": "model", "description": "Фото на моделі для останньої речі (+ деталі)"},
         {"command": "help", "description": "Як користуватися"}]})
     log("бот запущено;", "тексти Gemini: " + ", ".join(GEM_MODELS) if GEMINI_KEY else "без ключа Gemini — лише фото")
+    n = WORK.resume()
+    if n:
+        say(f"Бот перезапустився посеред роботи — доробляю незавершене ({n}).")
     threading.Thread(target=worker, daemon=True).start()
     sys.path.insert(0, str(ROOT / "collector"))
     import olx_queue
