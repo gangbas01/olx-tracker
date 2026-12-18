@@ -122,16 +122,28 @@ def serve(on_done, on_drafted=None):
                 return self._send(403, {"error": "forbidden"})
             if self.path.startswith("/queue"):
                 return self._send(200, get_queue())
+            if self.path.startswith("/gemini/next"):  # фото на моделі через браузер (gemini_jobs.py)
+                import gemini_jobs
+                return self._send(200, {"job": gemini_jobs.next_job()})
             self._send(404, {"error": "not found"})
 
         def do_POST(self):
             if not self._ok():
                 return self._send(403, {"error": "forbidden"})
             try:
-                n = min(int(self.headers.get("Content-Length") or 0), 200000)
+                cap = 30_000_000 if self.path.startswith("/gemini/") else 200000
+                n = min(int(self.headers.get("Content-Length") or 0), cap)
                 body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
             except Exception:
                 return self._send(400, {"error": "bad json"})
+            if self.path.startswith("/gemini/"):
+                import gemini_jobs
+                jid = str(body.get("id") or "")
+                if self.path.startswith("/gemini/result") and isinstance(body.get("data"), str):
+                    return self._send(200, {"ok": gemini_jobs.result(jid, body["data"])})
+                if self.path.startswith("/gemini/fail"):
+                    return self._send(200, {"ok": gemini_jobs.fail(jid, body.get("error") or "")})
+                return self._send(400, {"error": "bad request"})
             if self.path.startswith("/progress"):
                 if isinstance(body.get("id"), str):
                     progress(body["id"], body.get("at"))
