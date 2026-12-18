@@ -96,7 +96,7 @@ AUTO_MODEL = os.environ.get("PHOTO_MODEL_AUTO", "1") != "0"  # за замовч
 # browser — спершу ваша підписка Gemini у Chrome (розширення vinted-ext), потім API; api — лише API
 MODEL_VIA = os.environ.get("MODEL_VIA", "browser").strip().lower()
 # «#модель …» у підписі / поруч із посиланням OLX: зробити фото на моделі, текст після — деталі речі
-MODEL_TAG = re.compile(r"(?:^|(?<=\s))[#/](?:модель|model)(?:@\w+)?(?![\w-])[ \t:,-]*(.*)", re.I | re.S)
+MODEL_TAG = re.compile(r"(?:^|(?<=\s))(?:[#/](?:модель|model)(?:@\w+)?|#?(?:стиль|style))(?![\w-])[ \t:,-]*(.*)", re.I | re.S)
 STYLE_CMD = re.compile(r"\s*/(stil|style|стиль)(?:@\w+)?\b", re.I)
 BRANCH = "photo-drafts"
 REPO_URL = os.environ.get("PHOTO_REPO_URL", "https://github.com/gangbas01/olx-tracker.git")
@@ -1100,7 +1100,9 @@ HELP = ("Надішліть альбом фото однієї речі: пер�
         "/fon — свій фон: надішліть фото фону з підписом /fon. Кнопка «🖼 Замінити фон» під карткою міняє фон на першому фото\n\n"
         "Фото на моделі (ШІ): /stil — надішліть 1–3 фото-еталони стилю з підписом /stil. Далі «👗 На моделі» під карткою, "
         "або #модель у підписі альбому чи поруч із посиланням OLX (після #модель — деталі речі), "
-        "або «/model деталі» для останньої речі. Реальні фото лишаються, ШІ-фото стає першим.")
+        "або «/model деталі» для останньої речі. Реальні фото лишаються, ШІ-фото стає першим.\n"
+        "Найпростіше: посилання OLX + слово «стиль» (у тому ж повідомленні або наступним). "
+        "Фото з підписом /stil — це еталон стилю, а не річ.")
 
 
 # ---------- Збір OLX ----------
@@ -1479,6 +1481,27 @@ def model_job(did, auto=False):
         via_api()
 
 
+def model_last(note):
+    """«стиль [деталі]» після посилання OLX чи альбому: фото на моделі для найновішої речі.
+    Якщо авто-режим уже зробив його щойно і деталей немає — не дублюємо."""
+    with DB_LOCK:
+        db = load_db()
+        it = db["items"][0] if db["items"] else None
+        if not it:
+            say("Спершу надішліть посилання OLX або фото речі.")
+            return
+        recent = any(r.get("engine") == "model" for r in it["photos"]) or \
+            any(j["did"] == it["id"] for j in gemini_jobs.JOBS.values())
+        if recent and not note:
+            say("Для цієї речі фото на моделі вже є або вже робиться. Інший варіант — «🔄 Ще варіант» "
+                "або «стиль що змінити».")
+            return
+        if note:
+            it["model_note"] = note[:1500]
+            save_db(db)
+    model_job(it["id"])
+
+
 def save_model_photo(did, out, used):
     """Поставити ШІ-фото першим (замість попереднього ШІ-фото) і надіслати в чат."""
     out.thumbnail((MAX_SIDE, MAX_SIDE))
@@ -1558,7 +1581,9 @@ def worker():
     while True:
         g = WORK.get()
         try:
-            if "model" in g and "photos" not in g and "olx" not in g:
+            if "model_last" in g:
+                model_last(g["model_last"])
+            elif "model" in g and "photos" not in g and "olx" not in g:
                 model_job(g["model"])
             elif "rebg" in g:
                 rebg(g["rebg"])
@@ -1732,6 +1757,11 @@ def main():
                     g = groups[order[-1]]  # текст — підпис до останньої речі
                     g["captions"].append(rest)
                     g["ts"] = time.time()
+                elif rest and MODEL_TAG.match(rest):
+                    # «стиль [деталі]» окремим повідомленням — фото на моделі для останньої речі
+                    # (через чергу: якщо посилання OLX ще обробляється, спершу дочекаємося його)
+                    WORK.put({"model_last": MODEL_TAG.match(rest).group(1).strip()})
+                    say("Прийняв «стиль»: зроблю фото на моделі для останньої речі.")
                 elif rest:
                     say("Спершу надішліть фото. /help — як користуватися.")
         try:
