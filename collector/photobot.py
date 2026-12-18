@@ -1437,8 +1437,13 @@ def model_job(did):
         return
     if not model_photo.style_paths():
         say("Еталону стилю ще немає (/stil), роблю студійне фото на світлому фоні.")
-    out, used = model_photo.generate(GEMINI_KEY, [Image.open(p).convert("RGB") for p in srcs],
-                                     model_photo.details_of(item), item.get("gender"), log=log)
+    try:
+        out, used = model_photo.generate(GEMINI_KEY, [Image.open(p).convert("RGB") for p in srcs],
+                                         model_photo.details_of(item), item.get("gender"), log=log)
+    except Exception as e:
+        log("model:", e)
+        manual_model_pack(item, srcs, str(e))
+        return
     out.thumbnail((MAX_SIDE, MAX_SIDE))
     name = f"{did}/m{int(time.time()) % 1000000}.jpg"
     (PHOTO_DIR / name).write_bytes(jpeg(out, 92))
@@ -1465,6 +1470,24 @@ def model_job(did):
             refresh_card(it)
         except Exception as e:
             log("card:", e)
+
+
+def manual_model_pack(item, srcs, why):
+    """API не дав картинку (немає ключа, немає оплати API, ліміт): надсилаємо все для додатку Gemini вручну.
+    Підписка Google AI Pro діє в додатку Gemini й AI Studio, а не для ключа API."""
+    styles = model_photo.style_paths()
+    files = [("style", p) for p in styles] + [("item", p) for p in srcs[:model_photo.MAX_ITEM]]
+    media = [{"type": "photo", "media": f"attach://f{k}"} for k in range(len(files))]
+    if len(files) > 1:
+        tg("sendMediaGroup", {"chat_id": CHAT, "media": json.dumps(media)},
+           {f"f{k}": (f"{k}.jpg", p.read_bytes()) for k, (_, p) in enumerate(files)}, timeout=120)
+    else:
+        tg("sendPhoto", {"chat_id": CHAT}, {"photo": ("1.jpg", files[0][1].read_bytes())}, timeout=120)
+    order = (f"Перші {len(styles)} фото — STYLE, далі — GARMENT. " if styles else "Усі фото — GARMENT. ")
+    say(f"Gemini API не зробив картинку ({why[:200]}).\n\nЗробіть у додатку Gemini (ваша підписка Pro): збережіть фото вище, "
+        f"додайте їх у чат Gemini в тому ж порядку і вставте текст нижче. {order}"
+        "Готове фото збережіть і додайте в чернетку Vinted першим.")
+    say(model_photo.build_prompt(model_photo.details_of(item), item.get("gender"), bool(styles)))
 
 
 @locked

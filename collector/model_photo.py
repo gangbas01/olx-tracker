@@ -101,19 +101,23 @@ def _post(model, key, body):
         return json.loads(r.read())
 
 
+def build_prompt(details, gender=None, styles=True):
+    """Текст запиту. Його ж бот надсилає вам для ручного запуску в додатку Gemini."""
+    t = PROMPT.format(person=PERSON.get(gender or "u", ""), aspect=ASPECT, details=(details or "—").strip()[:1500])
+    if not styles:
+        t += "\nNo STYLE images: make a clean studio photo, soft daylight, light grey seamless background, full body."
+    return t
+
+
 def generate(key, item_images, details, gender=None, log=print):
     """item_images — PIL-фото речі (перше — річ цілком). Повертає (PIL, назва моделі).
     Без еталонів стилю — студійне фото на світлому фоні."""
     if not key:
         raise RuntimeError("немає GEMINI_API_KEY у ~/.olx-env")
     styles = [Image.open(p) for p in style_paths()]
-    parts = [{"text": PROMPT.format(person=PERSON.get(gender or "u", ""), aspect=ASPECT,
-                                    details=(details or "—").strip()[:1500])}]
-    if styles:
-        for k, im in enumerate(styles, 1):
-            parts += [{"text": f"STYLE {k}:"}, _part(im)]
-    else:
-        parts.append({"text": "No STYLE images: make a clean studio photo, soft daylight, light grey seamless background, full body."})
+    parts = [{"text": build_prompt(details, gender, bool(styles))}]
+    for k, im in enumerate(styles, 1):
+        parts += [{"text": f"STYLE {k}:"}, _part(im)]
     for k, im in enumerate(item_images[:MAX_ITEM], 1):
         parts += [{"text": f"GARMENT {k}:"}, _part(im)]
     last = "немає моделей"
