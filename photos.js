@@ -11,7 +11,7 @@
   const $=id=>document.getElementById(id);
   const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
   const PST={none:["Нова","var(--st-new)"],q:["У черзі на чернетку","var(--st-wait)"],draft:["Чернетка готова · перевірте й опублікуйте","var(--st-yes)"],cancel:["Відмінено","var(--st-no)"]};
-  const ENG={light:"світло",bg:"фон",free:"світло",ai:"ШІ",orig:"оригінал"};
+  const ENG={light:"світло",bg:"фон",free:"світло",ai:"ШІ",orig:"оригінал",model:"ШІ · на моделі"};
   let pitems=[],pf="none",loaded=false,updated="";
 
   const css=document.createElement("style");
@@ -59,6 +59,12 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
     if(T&&!T.initData&&T.sendData){T.sendData(JSON.stringify({rebg:it.id}));return}
     const u="https://t.me/"+BOT+"?start=bg_"+it.id;
     if(T&&T.openTelegramLink)T.openTelegramLink(u);else window.open(u,"_blank")}
+  /* «👗 На моделі»: бот робить ШІ-фото людини в цій речі в стилі ваших еталонів (/stil) і ставить його першим */
+  function onModel(it){
+    const T=typeof tg!=="undefined"&&tg;
+    if(T&&!T.initData&&T.sendData){T.sendData(JSON.stringify({model:it.id}));return}
+    const u="https://t.me/"+BOT+"?start=model_"+it.id;
+    if(T&&T.openTelegramLink)T.openTelegramLink(u);else window.open(u,"_blank")}
   const choice=(it,i)=>{const p=it.photos[i];return p.proc?(it.pc[i]||"p"):"o"};
   function toggle(it,i){if(!it.photos[i].proc)return;
     const s=it.photos.map((_,k)=>choice(it,k));s[i]=s[i]==="p"?"o":"p";it.pc=s.join("");st("pc_"+it.id,it.pc);prender()}
@@ -103,6 +109,7 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
     if(s==="q"){btn("Чернетку створено","y",()=>setP(it,"draft"));btn("Скасувати","g",()=>setP(it,"none"))}
     if(s==="draft"||s==="cancel")btn("↺ Повернути","g",()=>setP(it,"none"));
     if(s!=="cancel")btn("🖼 Замінити фон","g",()=>rebg(it));
+    if(s!=="cancel")btn(it.photos.some(p=>p.engine==="model")?"🔄 Інша модель":"👗 На моделі","g",()=>onModel(it));
     b.append(act);c.append(gal,b);return c;
   }
 
