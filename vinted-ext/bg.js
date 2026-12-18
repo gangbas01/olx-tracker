@@ -26,7 +26,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
 /* Фото на моделі через вашу підписку Gemini (gemini.js): задачі від бота, результат боту, завантаження картинки. */
 const toDataUrl = b => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result)); fr.readAsDataURL(b) });
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
-  if (!m || !["next", "result", "fail", "img"].includes(m.gem)) return;
+  if (!m || !["next", "ping", "result", "fail", "img", "claim"].includes(m.gem)) return;
   if (!sender.url || !sender.url.startsWith("https://gemini.google.com/")) return;
   if (m.gem === "img") {
     if (!/^https:\/\/[\w.-]*(googleusercontent|google)\.com\//.test(m.url || "")) { reply({ ok: false }); return }
@@ -36,10 +36,45 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       .then(d => reply({ ok: true, d }), e => reply({ ok: false, e: String(e) }));
     return true;
   }
-  const post = m.gem !== "next";
+  if (m.gem === "claim") {
+    /* одна робоча вкладка: інші вкладки Gemini, відкриті ботом (#olx-model / ?olx=), закриваємо; ваші чати не чіпаємо */
+    chrome.tabs.query({ url: "https://gemini.google.com/*" }).then(tabs => {
+      const mine = t => /[#?&]olx(-model|=)/.test(t.url || "");
+      tabs.filter(t => t.id !== sender.tab.id && mine(t)).forEach(t => chrome.tabs.remove(t.id));
+      reply({ ok: true });
+    }, e => reply({ ok: false, e: String(e) }));
+    return true;
+  }
+  const post = !["next", "ping"].includes(m.gem);
   fetch(BOT + "gemini/" + m.gem, { method: post ? "POST" : "GET", cache: "no-store",
     headers: { "X-Olx-Ext": "1", "Content-Type": "application/json" }, body: post ? JSON.stringify(m.body || {}) : undefined })
     .then(r => r.ok ? r.json() : Promise.reject(r.status))
     .then(d => reply({ ok: true, d }), e => reply({ ok: false, e: String(e) }));
   return true;
 });
+
+/* Самооновлення: бот на цьому комп'ютері віддає відбиток файлів розширення (після git pull він змінюється).
+   Змінився — розширення перезавантажує себе саме (chrome://extensions → ↻ більше не потрібен),
+   а відкриті вкладки Gemini оновлюються, щоб у них запрацював новий код. */
+const checkUpdate = async () => {
+  try {
+    const r = await fetch(BOT + "ext/version", { headers: { "X-Olx-Ext": "1" }, cache: "no-store" });
+    if (!r.ok) return;
+    const { hash } = await r.json();
+    if (!hash) return;
+    const { loadedHash } = await chrome.storage.local.get("loadedHash");
+    if (!loadedHash) { await chrome.storage.local.set({ loadedHash: hash }); return }
+    if (hash !== loadedHash) { await chrome.storage.local.set({ loadedHash: hash, reloadTabs: true }); chrome.runtime.reload() }
+  } catch (e) { /* бот вимкнений — нічого */ }
+};
+chrome.runtime.onInstalled.addListener(async () => {
+  const { reloadTabs } = await chrome.storage.local.get("reloadTabs");
+  if (reloadTabs) {
+    await chrome.storage.local.set({ reloadTabs: false });
+    try { for (const t of await chrome.tabs.query({ url: "https://gemini.google.com/*" })) chrome.tabs.reload(t.id) } catch (e) {}
+  }
+  await chrome.storage.local.remove("loadedHash");  /* відбиток запишеться з поточних файлів */
+  checkUpdate();
+});
+chrome.alarms.create("olx-upd", { periodInMinutes: 1 });
+chrome.alarms.onAlarm.addListener(a => { if (a.name === "olx-upd") checkUpdate() });
