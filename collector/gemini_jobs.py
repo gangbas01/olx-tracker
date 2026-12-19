@@ -8,13 +8,41 @@
 
 Задачі живуть у пам'яті бота: після перезапуску бота незроблені задачі зникають (натисніть «👗 На моделі» ще раз).
 """
-import base64, io, os, pathlib, shutil, subprocess, threading, time, uuid, webbrowser
+import base64, io, json, os, pathlib, shutil, subprocess, threading, time, uuid, webbrowser
 
 BROWSER_WAIT = int(os.environ.get("MODEL_BROWSER_WAIT", "420"))  # с: скільки чекати на браузер
 GEMINI_URL = "https://gemini.google.com/app"
 LOCK = threading.RLock()
 LAST_POLL = {"ts": 0}  # коли вкладка Gemini востаннє озивалась (задача або «я тут»): жива — нову не відкриваємо
 LAST_OPEN = {"ts": 0}  # коли бот востаннє відкривав Gemini: кілька задач підряд (картки) — одна вкладка
+
+
+LOG = print  # photobot підставляє свій log (у файл)
+EXT_VER = {"v": ""}  # версія розширення, яка зараз реально працює в Chrome (з заголовка запитів)
+
+
+def disk_ext_ver():
+    try:
+        d = pathlib.Path(__file__).resolve().parent.parent / "vinted-ext" / "manifest.json"
+        return json.loads(d.read_text(encoding="utf-8")).get("version", "")
+    except Exception:
+        return ""
+
+
+def seen_ext(ver):
+    if ver != EXT_VER["v"]:
+        EXT_VER["v"] = ver
+        disk = disk_ext_ver()
+        LOG(f"розширення в Chrome: v{ver}" + ("" if ver == disk else f" (на диску v{disk} — потрібне оновлення)"))
+
+
+def stale_ext_note():
+    v, disk = EXT_VER["v"], disk_ext_ver()
+    if not v:  # версії до 1.7 її не надсилали
+        return f" | розширення в Chrome старе (до v1.7, на диску v{disk}): chrome://extensions → OLX Tracker → ↻"
+    if disk and v != disk:
+        return f" | розширення в Chrome старе (v{v}, на диску v{disk}): chrome://extensions → OLX Tracker → ↻"
+    return ""
 
 
 def ping():
@@ -104,7 +132,7 @@ def result(jid, data_b64):
 def fail(jid, why):
     j = _pop(jid)
     if j:
-        threading.Thread(target=j["on_fail"], args=(str(why)[:300] or "помилка в браузері",), daemon=True).start()
+        threading.Thread(target=j["on_fail"], args=((str(why)[:700] or "помилка в браузері") + stale_ext_note(),), daemon=True).start()
     return bool(j)
 
 
