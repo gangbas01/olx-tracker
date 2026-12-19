@@ -109,8 +109,9 @@ def ext_hash():
     return h.hexdigest()[:16]
 
 
-def serve(on_done):
-    """HTTP-сервер для розширення. on_done(result) викликається у фоні після /done."""
+def serve(on_done, on_drafted=None):
+    """HTTP-сервер для розширення. on_done(result) викликається у фоні після /done.
+    on_drafted(ids) — після /drafted: ці речі фото-бота вже є на Vinted (чернетка або оголошення)."""
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -173,6 +174,11 @@ def serve(on_done):
                     _drop(gone)
                 threading.Thread(target=on_done, args=(body,), daemon=True).start()
                 return self._send(200, {"ok": True})
+            if self.path.startswith("/drafted"):
+                ids = [i for i in body.get("ids", []) if isinstance(i, str)][:200]
+                if ids and on_drafted:
+                    threading.Thread(target=on_drafted, args=(ids,), daemon=True).start()
+                return self._send(200, {"ok": True, "n": len(ids)})
             self._send(404, {"error": "not found"})
 
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)

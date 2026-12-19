@@ -134,7 +134,7 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
     try{
       const d=await getDrafts();pitems=d.items||[];updated=d.updated||"";
       const sv=typeof store!=="undefined"?await store.getAll(pitems.flatMap(i=>["ph_"+i.id,"pc_"+i.id])):{};
-      pitems.forEach(i=>{i.ps=sv["ph_"+i.id]||(i.status&&i.status!=="new"?i.status:"none");i.pc=sv["pc_"+i.id]||""});
+      pitems.forEach(i=>{i.ps=i.status==="draft"?"draft":sv["ph_"+i.id]||(i.status&&i.status!=="new"?i.status:"none");i.pc=sv["pc_"+i.id]||""});
     }catch(e){$("pgrid").replaceChildren(el("div","empty","Ще немає фото від бота (або не вдалося завантажити drafts.json)"));return}
     prender();
   }
