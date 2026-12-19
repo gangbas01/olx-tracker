@@ -109,7 +109,7 @@ def ext_hash():
     return h.hexdigest()[:16]
 
 
-def serve(on_done):
+def serve(on_done, on_collect=None):
     """HTTP-сервер для розширення. on_done(result) викликається у фоні після /done."""
 
     class H(BaseHTTPRequestHandler):
@@ -128,6 +128,14 @@ def serve(on_done):
             return self.headers.get("X-Olx-Ext") == "1"
 
         def do_GET(self):
+            # Кнопка «Збір OLX» у трекері (простий запит без спеціальних заголовків): лише з сайту трекера
+            if self.path.startswith("/collect") and on_collect:
+                # no-cors GET не шле Origin, тому дивимось і на Referer
+                src = self.headers.get("Origin") or self.headers.get("Referer") or ""
+                if src.startswith("https://gangbas01.github.io"):
+                    threading.Thread(target=on_collect, daemon=True).start()
+                    return self._send(200, {"ok": True})
+                return self._send(403, {"error": "forbidden"})
             if not self._ok():
                 return self._send(403, {"error": "forbidden"})
             if self.path.startswith("/queue"):

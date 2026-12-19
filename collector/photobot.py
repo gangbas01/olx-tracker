@@ -1230,10 +1230,60 @@ def send_keyboard():
         pass
 
 
+def find_chrome():
+    """Шлях до chrome.exe: стандартні папки, потім реєстр Windows, потім PATH."""
+    import os, shutil
+    for var in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        base = os.environ.get(var)
+        if base:
+            p = pathlib.Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe"
+            if p.is_file():
+                return str(p)
+    try:
+        import winreg
+        for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                with winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe") as k:
+                    p = winreg.QueryValue(k, None)
+                    if p and pathlib.Path(p).is_file():
+                        return p
+            except OSError:
+                pass
+    except ImportError:
+        pass
+    return shutil.which("chrome") or shutil.which("google-chrome")
+
+
+def open_in_chrome(url):
+    """Відкриває url саме в Chrome; якщо Chrome не знайдено — у браузері за замовчуванням (з попередженням)."""
+    import subprocess, webbrowser
+    exe = find_chrome()
+    if exe:
+        try:
+            subprocess.Popen([exe, url])
+            return True
+        except OSError as e:
+            log("chrome: не вдалося запустити", e)
+    log("chrome: не знайдено, відкриваю у браузері за замовчуванням")
+    webbrowser.open(url)
+    return False
+
+
+def collect_in_chrome():
+    if open_in_chrome("https://www.olx.ua/uk/"):
+        say("Відкрив www.olx.ua у Chrome. Натисніть там закладку «Збір OLX» — через 3–10 хв напишу підсумок.")
+    else:
+        say("Не знайшов Chrome, відкрив OLX у браузері за замовчуванням. Збір працює лише в Chrome: "
+            "відкрийте www.olx.ua у Chrome вручну.")
+
+
 def on_web_app_data(data):
     import olx_queue
     try:
         d = json.loads(data)
+        if d.get("collect"):  # кнопка «🔄 Збір OLX» у трекері
+            collect_in_chrome()
+            return
         if d.get("model"):  # кнопка «👗 На моделі» у трекері
             WORK.put({"model": str(d["model"])})
             say("Роблю фото на моделі, це 20–60 секунд…")
@@ -1802,7 +1852,7 @@ def main():
     sys.path.insert(0, str(ROOT / "collector"))
     import olx_queue
     try:
-        olx_queue.serve(lambda r: flush_sent(r))
+        olx_queue.serve(lambda r: flush_sent(r), on_collect=collect_in_chrome)
         log("черга: розширення може брати її з http://127.0.0.1:%d" % olx_queue.PORT)
     except OSError as e:
         log("черга: порт зайнятий —", e)
