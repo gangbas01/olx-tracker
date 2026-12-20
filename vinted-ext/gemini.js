@@ -21,7 +21,7 @@
   const msg = document.createElement("div"), btn = document.createElement("button");
   btn.style.cssText = "margin-top:6px;padding:4px 10px;border-radius:8px;border:0;cursor:pointer";
   box.append(msg, btn);
-  const show = t => { msg.textContent = "OLX · фото на моделі: " + t; btn.textContent = on ? "Вимкнути" : "Увімкнути" };
+  const show = t => { msg.textContent = "OLX v" + chrome.runtime.getManifest().version + " · фото на моделі: " + t; btn.textContent = on ? "Вимкнути" : "Увімкнути" };
   btn.onclick = () => { on = !on; sessionStorage.setItem(ON_KEY, on ? "1" : ""); show(on ? "чекаю задачу від бота" : "вимкнено"); };
   const mount = () => document.body && !box.isConnected && document.body.append(box);
   mount(); setInterval(mount, 3000);
@@ -55,41 +55,45 @@
     const names = (document.body.innerText.match(/olx_\d+\.jpg/g) || []).length;
     return Math.max(imgs.length, qa(PREVIEW).length, names);
   };
-  const UPLOAD_BTN = ['button[aria-label*="upload" i]', 'button[aria-label*="завантаж" i]', 'button[aria-label*="загруз" i]',
+  const UPLOAD_BTN = ['button[aria-label*="Загрузка и инструменты" i]', 'button[aria-label*="upload" i]', 'button[aria-label*="завантаж" i]', 'button[aria-label*="загруз" i]',
     'button[aria-label*="add files" i]', 'button[aria-label*="додати" i]', 'button[aria-label*="добав" i]',
     'button[aria-label*="прикріп" i]', 'button[aria-label*="прикреп" i]', 'button[aria-label*="attach" i]',
     'uploader button', '.upload-card-button'];
   const ITEM_RE = /upload files|завантажити файли|загрузить файлы|файли|файлы|files|фото|photos/i;
   const diag = () => {
-    const labels = [...document.querySelectorAll("button[aria-label]")].map(b => b.getAttribute("aria-label")).filter(Boolean);
-    return "кнопки: " + [...new Set(labels)].slice(0, 25).join(" | ") + "; input[file]: " +
-      document.querySelectorAll('input[type="file"]').length;
+    const ins = [...document.querySelectorAll('input[type="file"]')];
+    const labels = [...document.querySelectorAll("button[aria-label]")].filter(b => b.closest("input-area-v2, input-container, rich-textarea, .input-area, footer, form"))
+      .map(b => b.getAttribute("aria-label")).filter(Boolean);
+    return "v" + chrome.runtime.getManifest().version + "; input[file]: " + ins.length + " (image: " + ins.filter(i => /image/.test(i.accept || "")).length +
+      "); прев'ю: " + qa(PREVIEW).length + "; кнопки біля поля: " + [...new Set(labels)].slice(0, 12).join(" | ");
   };
 
   async function attach(editor, files, b64s) {
     const before = attached(), need = before + 1;
     const viaInput = inp => { const dt = new DataTransfer(); files.forEach(f => dt.items.add(f)); inp.files = dt.files;
       inp.dispatchEvent(new Event("input", { bubbles: true })); inp.dispatchEvent(new Event("change", { bubbles: true })) };
-    /* 1) вставка, як Ctrl+V */
+    /* 1) приховане поле вибору ФОТО (accept="image/*"): так працює «+» → «Завантажити файли» (перевірено на сторінці).
+       Перше поле на сторінці — для документів, фото воно не приймає, тому шукаємо саме image/* */
+    const imgInput = () => [...document.querySelectorAll('input[type="file"]')].find(i => /image/.test(i.accept || ""));
+    let inp = imgInput();
+    if (inp) { viaInput(inp); if (await waitFor(() => attached() >= need, 15000)) return true }
+    /* 2) вставка, як Ctrl+V */
     const dt = new DataTransfer(); files.forEach(f => dt.items.add(f));
     editor.focus();
     editor.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
     if (await waitFor(() => attached() >= need, 8000)) return true;
-    /* 2) приховане поле вибору файлів, якщо вже є */
-    let inp = document.querySelector('input[type="file"]');
-    if (inp) { viaInput(inp); if (await waitFor(() => attached() >= need, 8000)) return true }
     /* 3) «+» → «Завантажити файли»: вікно вибору не відкриється, gemini_main.js підставить наші фото */
     document.dispatchEvent(new CustomEvent("olx-arm-files", { detail: JSON.stringify(b64s) }));
     const btn = q(UPLOAD_BTN);
     if (btn) {
       btn.click();
       await sleep(1200);
-      inp = document.querySelector('input[type="file"]');
+      inp = imgInput();
       const item = [...document.querySelectorAll('[role="menuitem"], .mat-mdc-menu-item, button')]
         .find(b => b.offsetParent !== null && ITEM_RE.test(b.innerText || b.getAttribute("aria-label") || "") && b !== btn);
       if (item) item.click(); else if (inp) inp.click();
       if (await waitFor(() => attached() >= need, 15000)) return true;
-      inp = document.querySelector('input[type="file"]');
+      inp = imgInput();
       if (inp) { viaInput(inp); if (await waitFor(() => attached() >= need, 10000)) return true }
     }
     /* 4) «перетягування» у поле вводу */

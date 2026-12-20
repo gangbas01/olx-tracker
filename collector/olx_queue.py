@@ -126,7 +126,12 @@ def serve(on_done, on_drafted=None):
             self.wfile.write(b)
 
         def _ok(self):
-            return self.headers.get("X-Olx-Ext") == "1"
+            ok = self.headers.get("X-Olx-Ext") == "1"
+            ver = self.headers.get("X-Olx-Ext-Ver")
+            if ok and ver:
+                import gemini_jobs
+                gemini_jobs.seen_ext(ver)
+            return ok
 
         def do_GET(self):
             if not self._ok():
