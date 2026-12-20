@@ -21,7 +21,7 @@
   const msg = document.createElement("div"), btn = document.createElement("button");
   btn.style.cssText = "margin-top:6px;padding:4px 10px;border-radius:8px;border:0;cursor:pointer";
   box.append(msg, btn);
-  const show = t => { msg.textContent = "OLX · фото на моделі: " + t; btn.textContent = on ? "Вимкнути" : "Увімкнути" };
+  const show = t => { msg.textContent = "OLX v" + chrome.runtime.getManifest().version + " · фото на моделі: " + t; btn.textContent = on ? "Вимкнути" : "Увімкнути" };
   btn.onclick = () => { on = !on; sessionStorage.setItem(ON_KEY, on ? "1" : ""); show(on ? "чекаю задачу від бота" : "вимкнено"); };
   const mount = () => document.body && !box.isConnected && document.body.append(box);
   mount(); setInterval(mount, 3000);
@@ -61,9 +61,11 @@
     'uploader button', '.upload-card-button'];
   const ITEM_RE = /upload files|завантажити файли|загрузить файлы|файли|файлы|files|фото|photos/i;
   const diag = () => {
-    const labels = [...document.querySelectorAll("button[aria-label]")].map(b => b.getAttribute("aria-label")).filter(Boolean);
-    return "кнопки: " + [...new Set(labels)].slice(0, 25).join(" | ") + "; input[file]: " +
-      document.querySelectorAll('input[type="file"]').length;
+    const ins = [...document.querySelectorAll('input[type="file"]')];
+    const labels = [...document.querySelectorAll("button[aria-label]")].filter(b => b.closest("input-area-v2, input-container, rich-textarea, .input-area, footer, form"))
+      .map(b => b.getAttribute("aria-label")).filter(Boolean);
+    return "v" + chrome.runtime.getManifest().version + "; input[file]: " + ins.length + " (image: " + ins.filter(i => /image/.test(i.accept || "")).length +
+      "); прев'ю: " + qa(PREVIEW).length + "; кнопки біля поля: " + [...new Set(labels)].slice(0, 12).join(" | ");
   };
 
   async function attach(editor, files, b64s) {
