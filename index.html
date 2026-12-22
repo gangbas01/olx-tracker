@@ -151,6 +151,14 @@ const OLX_HOME="https://www.olx.ua/uk/";
 document.getElementById("collectbtn").onclick=()=>{
   if(tg&&tg.openLink)tg.openLink(OLX_HOME);else window.open(OLX_HOME,"_blank");
   toast("Відкрив OLX. Натисніть там закладку «Збір OLX» — через 3–10 хв бот напише підсумок")};
+/* openLink відкриває браузер за замовчуванням, а закладка «Збір OLX» стоїть у Chrome. Тому на комп'ютері спершу просимо
+   фото-бота (collector/olx_queue.py, лише 127.0.0.1) запустити Chrome; не відповів або не знайшов Chrome — відкриваємо як раніше. */
+{const btn=document.getElementById("collectbtn"),plain=btn.onclick;
+  btn.onclick=async()=>{
+    if((tg&&["android","ios"].includes(tg.platform))||/Android|iPhone|iPad/i.test(navigator.userAgent))return plain();
+    let ok=false;try{ok=(await (await fetchT("http://127.0.0.1:8737/collect",{cache:"no-store"},3000)).json()).ok}catch(e){}
+    if(!ok)return plain();
+    toast("Відкрив OLX у Chrome. Натисніть там закладку «Збір OLX» — через 3–10 хв бот напише підсумок")}}
 const CATS=[
  {id:"jacket",name:"Куртки",kw:["куртк","пухов","вітрівк","вітровк","ветровк","парк","jacket","анорак"]},
  {id:"jeans",name:"Джинси / штани",kw:["джинс","jeans","штани","штаны","брюк","pants"]},
@@ -180,13 +188,27 @@ const genOf=it=>it.gender||(GENDERS.find(g=>g.kw.some(k=>norm(" "+it.title).incl
 /* Statuses live in Telegram CloudStorage (same on phone and computer); localStorage outside Telegram. */
 const store={
   cloud:!!(tg&&tg.CloudStorage&&tg.isVersionAtLeast&&tg.isVersionAtLeast("6.9")),
-  getAll(keys){return new Promise(r=>{
-    if(!this.cloud){const o={};keys.forEach(k=>{try{o[k]=localStorage.getItem(k)||""}catch(e){}});return r(o)}
-    const o={},chunks=[];for(let i=0;i<keys.length;i+=100)chunks.push(keys.slice(i,i+100));
-    let left=chunks.length;if(!left)return r(o);
-    chunks.forEach(c=>tg.CloudStorage.getItems(c,(e,v)=>{if(v)Object.assign(o,v);if(!--left)r(o)}));
-  })},
-  set(k,v){if(this.cloud)tg.CloudStorage.setItem(k,v);else try{localStorage.setItem(k,v)}catch(e){}}
+  /* Збій читання — це помилка, а не «порожньо»: інакше всі статуси ставали «Новими», а запис поверх стирав справжні дані. */
+  call(m,...a){return new Promise((r,j)=>{const t=setTimeout(()=>j(new Error("Telegram не відповідає")),15000);
+    try{tg.CloudStorage[m](...a,(e,v)=>{clearTimeout(t);e?j(new Error(String(e))):r(v)})}catch(e){clearTimeout(t);j(e)}})},
+  async again(m,...a){for(let n=1;;n++)try{return await this.call(m,...a)}catch(e){if(n>=3)throw e;await new Promise(r=>setTimeout(r,800*n))}},
+  async getAll(keys){const o={};
+    if(!this.cloud){keys.forEach(k=>{try{o[k]=localStorage.getItem(k)||""}catch(e){}});return o}
+    const chunks=[];for(let i=0;i<keys.length;i+=100)chunks.push(keys.slice(i,i+100));
+    (await Promise.all(chunks.map(c=>this.again("getItems",c)))).forEach(v=>Object.assign(o,v||{}));
+    return o},
+  /* Порожнє значення — видаляємо ключ: Telegram дає місце лише на 1024 ключі. Записи одного ключа йдуть по черзі. */
+  tail:{},
+  set(k,v){
+    if(!this.cloud){try{v===""?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}return Promise.resolve()}
+    const p=(this.tail[k]||Promise.resolve()).then(()=>v===""?this.again("removeItem",k):this.again("setItem",k,v))
+      .catch(e=>toast("⚠ Не збереглось у Telegram. Перевірте зв'язок і натисніть ще раз"));
+    return this.tail[k]=p},
+  /* Місце закінчується — прибираємо позначки оголошень, яких уже немає в items.json (їх прибирає збирач через 90 днів). */
+  async tidy(ids){if(!this.cloud)return;
+    try{const ks=await this.again("getKeys");if(ks.length<800)return;
+      const have=new Set(ids),old=ks.filter(k=>{const m=/^[stlr]_(ID[0-9A-Za-z]+)$/.exec(k);return m&&!have.has(m[1])});
+      for(let i=0;i<old.length;i+=100)await this.again("removeItems",old.slice(i,i+100))}catch(e){}}
 };
 
 let items=[],sf="all",showAll=false;const F={brand:"",gender:"",size:"",pmin:"",pmax:""};
@@ -604,12 +626,20 @@ gate().then(()=>fetch("items.json?"+Date.now())).then(r=>r.json()).then(async d=
     /* для вже надісланих до оновлення: відлік 2 днів починаємо з зараз */
     if((i.status==="wait"||i.status==="ask2")&&!i.sentAt){i.sentAt=Date.now();store.set("t_"+i.id,String(i.sentAt))}
     const r=RP[i.id];if(r){i.reply=r.msg;
-      if(!rk["r_"+i.id]&&(i.status==="q1"||i.status==="wait")){const to=r.st==="sent"?"wait":r.st;
-        if(to!==i.status&&ST[to]){if(to==="wait"&&!i.sentAt){i.sentAt=+r.at||Date.now();store.set("t_"+i.id,String(i.sentAt))}
+      /* «sent», записане ще до повторного «Запит у черзі», не враховуємо: інакше річ одразу випадала з черги */
+      const old=r.st==="sent"&&i.status==="q1"&&i.sentAt&&+r.at<=i.sentAt;
+      if(!old&&!rk["r_"+i.id]&&(i.status==="q1"||i.status==="wait")){const to=r.st==="sent"?"wait":r.st;
+        if(to!==i.status&&ST[to]){if(to==="wait"){i.sentAt=+r.at||Date.now();store.set("t_"+i.id,String(i.sentAt))}
           i.status=to;store.set("s_"+i.id,to)}
         if(r.st!=="sent")store.set("r_"+i.id,"1")}}});
-  render();setInterval(render,60000);
-}).catch(()=>{$("grid").replaceChildren(h("div","empty","Не вдалося завантажити список оголошень."))});
+  /* Раз на хвилину оновлюємо «скільки тому», але не тоді, коли ви щось пишете чи розгорнули на картці */
+  const busy=()=>{const a=document.activeElement;return document.hidden||$("grid").querySelector("details[open]")||
+    (a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&$("grid").contains(a))};
+  render();setInterval(()=>{if(!busy())render()},60000);
+  if(d.length>100)store.tidy(d.map(i=>String(i.id)));
+}).catch(()=>{const b=h("button","btn","Спробувати ще раз");b.type="button";b.style.marginTop="12px";b.onclick=()=>location.reload();
+  const m=h("div","empty","Не вдалося завантажити оголошення або ваші позначки. Нічого не втрачено, перевірте зв'язок.");m.append(h("br"),b);
+  $("grid").replaceChildren(m)});
 </script>
 <script src="vinted.js"></script>
 <script src="money.js"></script>

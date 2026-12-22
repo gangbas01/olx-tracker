@@ -118,11 +118,18 @@ function brandByTitle(title){const t=nq(title);let best="",pos=1e9;
   for(const b of BRANDS)for(const r of b.re){const m=r.exec(t);if(m&&m.index<pos){pos=m.index;best=b.id}}return best}
 const brandOf=it=>it.brand||brandByTitle(it.title);
 /* Розмір з назви або з параметра OLX ("38 / M / 46", "W32", "XL"). */
-function sizesOf(s){const t=" "+String(s||"").toUpperCase().replace(/[ХX]{1}(?=[SLМM]\b)/g,"X").replace(/2XL/g,"XXL").replace(/3XL/g,"XXXL").replace(/4XL/g,"XXXXL").replace(/5XL/g,"XXXXXL").replace(/2XS/g,"XXS")+" ",out=new Set();
+function sizesOf(s){const t=" "+String(s||"").toUpperCase().replace(/(?<![А-ЯІЇЄҐA-Z0-9])[СМЛ](?=\s*[-–—\/]\s*[2-5]?[ХX]{0,5}[LЛSСMМ](?![А-ЯІЇЄҐA-Z]))/g,x=>({С:"S",М:"M",Л:"L"})[x]).replace(/(?<![А-ЯІЇЄҐA-Z])[2-5]?[ХX]{1,5}[LЛSС](?![А-ЯІЇЄҐA-Z])/g,x=>x.replace(/Х/g,"X").replace(/Л/g,"L").replace(/С/g,"S")).replace(/2XL/g,"XXL").replace(/3XL/g,"XXXL").replace(/4XL/g,"XXXXL").replace(/5XL/g,"XXXXXL").replace(/2XS/g,"XXS")+" ",out=new Set();
   (t.match(/(?<![A-Z0-9])(XXXXXL|XXXXL|XXXL|XXL|XL|XXS|XS|S|M|L)(?![A-Z0-9])/g)||[]).forEach(x=>out.add(x));
   (t.match(/W ?(2[6-9]|3[0-8])(?!\d)/g)||[]).forEach(x=>out.add("W"+x.replace(/\D/g,"")));
   (t.match(/(?<!\d)(3[6-9]|4[0-6])(?:[.,]5)?(?!\d)/g)||[]).forEach(x=>out.add(x.replace(/[.,]5/,"")));
   return [...out]}
+/* Ціна в гривнях. Частина оголошень — у доларах чи євро: число звідти не можна порівнювати зі стелею в ₴.
+   OLX сам дає перерахунок (converted_value); якщо його немає — ціна невідома (0). */
+function olxPriceUah(o){const v=((o.params||[]).find(p=>p.key==="price")||{}).value||{};
+  if(!v.currency||v.currency==="UAH")return +v.value||0;
+  return v.converted_currency==="UAH"||!v.converted_currency?Math.round(+v.converted_value)||0:0}
+/* Перевірка «знято з OLX»: якщо зникло майже все одразу, це OLX віддає не ті сторінки (капча, збій), а не продані речі. */
+const goneOk=(gone,checked)=>!(checked>=30&&gone>checked*0.7);
 /* Ціни: курс, доставка, наценка. Спільні для міні-застосунку (ціна для Vinted, калькулятор торгу) і збирача (сповіщення про вигідні знахідки).
    Усе рахується в євро. Курс НБУ на 2.12.2026: €1 = 49,25 грн. npUah — середня доставка Новою поштою до себе на одну річ. */
 const PRICE_CFG={uahPerEur:49.25,npUah:220,bargainPct:{jacket:20},bargainDefaultPct:15,eurPerKg:11.5,safetyG:150,defaultG:400,defaultMarkup:10,

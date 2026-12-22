@@ -19,6 +19,8 @@ QUEUE_FILE = HOME / ".olx-queue.json"      # {"at": ms, "items": [{id, p, t}]}
 PENDING_FILE = HOME / ".olx-sent-pending.json"  # надіслані, ще не записані в replies.json
 LOCK = threading.RLock()
 RAW_ITEMS = "https://raw.githubusercontent.com/gangbas01/olx-tracker/main/items.json"
+TRACKER_ORIGIN = "https://gangbas01.github.io"
+ON_COLLECT = None  # photobot: відкрити www.olx.ua у Chrome, повертає True/False
 
 
 def _read(path, default):
@@ -83,11 +85,29 @@ def progress(item_id, at=None):
         _write(PENDING_FILE, pend)
 
 
-def take_pending():
+def pending_sent():
+    """Надіслані, ще не записані в replies.json. Файл лишається, доки запис не вдасться (drop_pending)."""
     with LOCK:
-        pend = _read(PENDING_FILE, [])
-        PENDING_FILE.unlink(missing_ok=True)
-        return pend
+        return _read(PENDING_FILE, [])
+
+
+def drop_pending(done):
+    """Прибрати записані; ті, що надіслано тим часом, лишаються."""
+    ids = {p["id"] for p in done}
+    with LOCK:
+        left = [p for p in _read(PENDING_FILE, []) if p["id"] not in ids]
+        if left:
+            _write(PENDING_FILE, left)
+        else:
+            PENDING_FILE.unlink(missing_ok=True)
+
+
+def touch_pending():
+    """Запис не вдався: відлік 10 хв до наступної спроби — з початку."""
+    try:
+        PENDING_FILE.touch()
+    except OSError:
+        pass
 
 
 def pending_age():
@@ -118,11 +138,14 @@ def serve(on_done):
 
         def _send(self, code, data):
             b = json.dumps(data, ensure_ascii=False).encode("utf-8")
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(b)))
-            self.end_headers()
-            self.wfile.write(b)
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+            except ConnectionError:  # вкладку закрили, не дочекавшись відповіді
+                pass
 
         def _ok(self):
             ok = self.headers.get("X-Olx-Ext") == "1"
@@ -132,7 +155,27 @@ def serve(on_done):
                 gemini_jobs.seen_ext(ver)
             return ok
 
+        def _collect(self):
+            """Кнопка «Збір OLX» у трекері: лише зі сторінки трекера (Origin браузер ставить сам, підробити не можна)."""
+            if self.headers.get("Origin") != TRACKER_ORIGIN or not ON_COLLECT:
+                return self._send(403, {"error": "forbidden"})
+            b = json.dumps({"ok": self.command == "OPTIONS" or bool(ON_COLLECT())}).encode()
+            self.send_response(200)
+            self.send_header("Access-Control-Allow-Origin", TRACKER_ORIGIN)
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_OPTIONS(self):
+            if self.path == "/collect":
+                return self._collect()
+            self._send(403, {"error": "forbidden"})
+
         def do_GET(self):
+            if self.path == "/collect":
+                return self._collect()
             if not self._ok():
                 return self._send(403, {"error": "forbidden"})
             if self.path.startswith("/queue"):

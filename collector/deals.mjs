@@ -48,9 +48,16 @@ function judge(it) {
 
 async function tg(method, body) {
   if (dry || !TOKEN) { console.log(`[${method}]`, body.caption || body.text); return true; }
-  const r = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  return r.ok;
+  for (let n = 1; ; n++) { // зв'язок рветься: ще дві спроби, і збій на одній речі не зупиняє решту
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (r.ok || (r.status < 500 && r.status !== 429) || n >= 3) return r.ok;
+    } catch (e) {
+      if (n >= 3) { console.log("telegram:", method, e.message); return false; }
+    }
+    await new Promise(r => setTimeout(r, 4000 * n));
+  }
 }
 
 const deals = items.filter(i => !old.has(i.id) && !i.gone)

@@ -56,15 +56,19 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
      інакше — посилання t.me/<бот>?start=bg_<id>. */
   function rebg(it){
     const T=typeof tg!=="undefined"&&tg;
-    if(T&&!T.initData&&T.sendData){T.sendData(JSON.stringify({rebg:it.id}));return}
-    const u="https://t.me/"+BOT+"?start=bg_"+it.id;
-    if(T&&T.openTelegramLink)T.openTelegramLink(u);else window.open(u,"_blank")}
+    toBot(T,{rebg:it.id},"bg_"+it.id)}
+  /* sendData працює лише з кнопки під полем вводу (тоді немає query_id) і сам закриває трекер.
+     Якщо за 1,5 с трекер досі відкритий — запит не пішов, відкриваємо посилання на бота. */
+  function toBot(T,data,start){
+    const u="https://t.me/"+BOT+"?start="+start;
+    const link=()=>{if(T&&T.openTelegramLink)T.openTelegramLink(u);else window.open(u,"_blank")};
+    if(T&&T.sendData&&T.platform!=="unknown"&&!(T.initDataUnsafe||{}).query_id){
+      try{T.sendData(JSON.stringify(data));setTimeout(link,1500);return}catch(e){}}
+    link()}
   /* «👗 На моделі»: бот робить ШІ-фото людини в цій речі в стилі ваших еталонів (/stil) і ставить його першим */
   function onModel(it){
     const T=typeof tg!=="undefined"&&tg;
-    if(T&&!T.initData&&T.sendData){T.sendData(JSON.stringify({model:it.id}));return}
-    const u="https://t.me/"+BOT+"?start=model_"+it.id;
-    if(T&&T.openTelegramLink)T.openTelegramLink(u);else window.open(u,"_blank")}
+    toBot(T,{model:it.id},"model_"+it.id)}
   const choice=(it,i)=>{const p=it.photos[i];return p.proc?(it.pc[i]||"p"):"o"};
   function toggle(it,i){if(!it.photos[i].proc)return;
     const s=it.photos.map((_,k)=>choice(it,k));s[i]=s[i]==="p"?"o":"p";it.pc=s.join("");st("pc_"+it.id,it.pc);prender()}

@@ -39,7 +39,7 @@
             const title=String(o.title||"").trim();
             const brand=brandByTitle(title)||brandFromParam(o);
             if(brand!==b.id)continue; /* лише бренд, який шукали */
-            const it={id,title,price:+param(o,"price")||0,url:String(o.url).replace("/d/obyavlenie/","/d/uk/obyavlenie/"),brand};
+            const it={id,title,price:olxPriceUah(o),url:String(o.url).replace("/d/obyavlenie/","/d/uk/obyavlenie/"),brand};
             const sz=String(param(o,"size")||"");if(sz)it.size=sz;
             const sizes=sizesOf(sz+" "+title);if(sizes.length)it.sizes=sizes;
             if(!fits(it))continue; /* бренд, товар, стеля ціни, розмір */
@@ -64,6 +64,7 @@
           if(r.status===404||r.status===410||(r.ok&&!r.url.includes(it.id)))st.gone.push(it.id)}catch(e){}
         await sleep(150)}};
       await Promise.all([worker(),worker(),worker(),worker()]);
+      if(!goneOk(st.gone.length,todo.length)){st.errors.push("перевірка знятих: "+st.gone.length+" з "+todo.length+" — схоже на збій OLX, не враховую");st.gone=[]}
     }catch(e){st.errors.push("перевірка: "+e)}
     st.progress="готово";st.done=true;
     /* Повідомлення в Telegram після збору. Токен бота вводиться один раз у браузері і зберігається локально (не в коді). */

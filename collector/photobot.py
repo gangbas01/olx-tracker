@@ -57,7 +57,7 @@
     («#модель чорне термобілля, логотип Arc'teryx зліва на грудях, манжети в рубчик»).
   * «/model деталі» окремим повідомленням — деталі для останньої речі й нове фото на моделі.
 """
-import base64, datetime, io, json, os, pathlib, random, re, shutil, string, subprocess, sys, time
+import base64, datetime, io, json, os, pathlib, random, re, shutil, string, subprocess, sys, time, traceback
 import queue, threading, urllib.error, urllib.parse, urllib.request
 import uuid
 
@@ -66,6 +66,7 @@ from PIL import Image, ImageFilter, ImageOps, ImageStat
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import model_photo  # noqa: E402  фото «на моделі» (Gemini)
 import gemini_jobs  # noqa: E402  те саме через вашу підписку Gemini у Chrome
+from gitrun import run_git  # noqa: E402  git з обмеженням часу
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -194,7 +195,18 @@ def log(*a):
 gemini_jobs.LOG = log  # версія розширення в Chrome — у той самий лог
 
 
-def tg(method, data=None, files=None, timeout=40):
+# Скільки разів пробувати, якщо немає зв'язку. Інші методи (getUpdates, getFile…) повторює той, хто їх викликає.
+TG_TRIES = {"sendMessage": 3, "sendPhoto": 3, "sendMediaGroup": 3, "editMessageText": 2, "answerCallbackQuery": 1}
+KEEP_METHODS = ("sendMessage", "sendPhoto", "sendMediaGroup")  # не дійшло — в OUTBOX, надішлемо пізніше
+OUTBOX = pathlib.Path.home() / ".olx-photobot-outbox"
+OUTBOX_DAYS = 2
+OUTBOX_LOCK = threading.Lock()
+NET_FAIL = {"ts": 0}  # коли востаннє не вдалося надіслати: поки зв'язку немає, не чекаємо по три спроби на кожне
+
+
+def _tg_once(method, data, files, timeout):
+    """Один запит. Повертає (стан, результат, пауза): ok — вдалося; no — Telegram відмовив, повтор не допоможе;
+    net — немає зв'язку або Telegram перевантажений, варто повторити."""
     url = f"https://api.telegram.org/bot{TOKEN}/{method}"
     if files:
         body, ctype = _multipart(data or {}, files)
@@ -203,16 +215,100 @@ def tg(method, data=None, files=None, timeout=40):
         req = urllib.request.Request(url, json.dumps(data or {}).encode(), {"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read()).get("result")
+            return "ok", json.loads(r.read()).get("result"), 0
     except urllib.error.HTTPError as e:
-        log("telegram", method, e.code, e.read()[:300])
+        try:
+            text = e.read()
+        except Exception:
+            text = b""
+        log("telegram", method, e.code, text[:300])
         if e.code == 409:
             log("Інший процес уже читає оновлення цього бота (або встановлено webhook). Зупиніть його.")
             time.sleep(30)
-        return None
+        if e.code == 429:
+            try:
+                wait = int(json.loads(text)["parameters"]["retry_after"])
+            except Exception:
+                wait = 5
+            return "net", None, min(wait + 1, 60)
+        return ("net" if e.code >= 500 else "no"), None, 0
     except Exception as e:  # немає мережі тощо
         log("telegram", method, e)
-        return None
+        return "net", None, 0
+
+
+def tg(method, data=None, files=None, timeout=40, keep=True):
+    """Запит до Telegram. Повідомлення при збої зв'язку повторюються, а якщо й це не допомогло — лягають
+    на диск і йдуть, щойно зв'язок з'явиться (keep=False — не зберігати, для «Обробляю…»).
+    Якщо зв'язок обірвався вже після отримання, повідомлення може прийти двічі: це краще, ніж не прийти."""
+    tries = TG_TRIES.get(method, 1)
+    if time.time() - NET_FAIL["ts"] < 60:
+        tries = 1
+    for n in range(tries):
+        state, res, wait = _tg_once(method, data, files, timeout)
+        if state == "ok":
+            if method in KEEP_METHODS:
+                NET_FAIL["ts"] = 0
+            return res
+        if state == "no":
+            return None
+        if n < tries - 1:
+            time.sleep(wait or 3 * (n + 1))
+    if method in KEEP_METHODS:
+        NET_FAIL["ts"] = time.time()
+        if keep:
+            outbox_put(method, data, files)
+    return None
+
+
+def outbox_put(method, data, files):
+    """Зберегти невідправлене повідомлення разом із фото."""
+    try:
+        name = f"{time.time_ns()}-{uuid.uuid4().hex[:4]}"
+        tmp = OUTBOX / ("tmp-" + name)
+        tmp.mkdir(parents=True)
+        fl = []
+        for k, (field, (fname, blob)) in enumerate((files or {}).items()):
+            (tmp / f"{k}.bin").write_bytes(blob)
+            fl.append([field, fname])
+        (tmp / "msg.json").write_text(json.dumps({"method": method, "data": data or {}, "files": fl},
+                                                 ensure_ascii=False), encoding="utf-8")
+        tmp.rename(OUTBOX / name)  # лише повністю записане
+        log("telegram", method, "— не дійшло, надішлю, коли з'явиться зв'язок")
+    except Exception as e:
+        log("outbox:", e)
+
+
+def outbox_waiting():
+    return sorted(d for d in OUTBOX.glob("[0-9]*") if d.is_dir()) if OUTBOX.exists() else []
+
+
+def outbox_flush():
+    """Надіслати те, що не дійшло, від найстарішого. Зв'язок знову зник — решта чекає."""
+    if not OUTBOX_LOCK.acquire(blocking=False):
+        return
+    try:
+        sent = 0
+        for d in outbox_waiting():
+            if time.time() - int(d.name.split("-")[0]) / 1e9 > OUTBOX_DAYS * 86400:
+                shutil.rmtree(d, ignore_errors=True)
+                continue
+            try:
+                m = json.loads((d / "msg.json").read_text(encoding="utf-8"))
+                files = {f: (n, (d / f"{k}.bin").read_bytes()) for k, (f, n) in enumerate(m["files"])}
+            except Exception as e:
+                log("outbox:", d.name, e)
+                shutil.rmtree(d, ignore_errors=True)
+                continue
+            state, _, _ = _tg_once(m["method"], m["data"], files or None, 120)
+            if state == "net":
+                break
+            shutil.rmtree(d, ignore_errors=True)
+            sent += state == "ok"
+        if sent:
+            log("telegram: надіслано з черги невідправлених:", sent)
+    finally:
+        OUTBOX_LOCK.release()
 
 
 def _multipart(fields, files):
@@ -231,6 +327,11 @@ def _multipart(fields, files):
 
 def say(text, **kw):
     return tg("sendMessage", {"chat_id": CHAT, "text": text, **kw})
+
+
+def say_now(text):
+    """Повідомлення про хід роботи: якщо зв'язку немає, пізніше воно вже не потрібне."""
+    return tg("sendMessage", {"chat_id": CHAT, "text": text}, keep=False)
 
 
 def download(file_id):
@@ -381,8 +482,11 @@ def gem_call(parts):
                     time.sleep(5)
                     continue
                 break  # 404/429/400 — наступна модель
-            except Exception as e:
+            except Exception as e:  # обрив зв'язку
                 last = f"{m}: {e}"
+                if attempt < 2:
+                    time.sleep(5)
+                    continue
                 break
             txt = "".join(p.get("text", "") for c in d.get("candidates") or []
                           for p in (c.get("content") or {}).get("parts") or [] if not p.get("thought")).strip()
@@ -416,6 +520,12 @@ def write_text(images, caption, olx):
         t = json.loads(m.group(0) if m else raw)
     except Exception as e:
         return None, str(e)[:200]
+    if not isinstance(t, dict):
+        return None, "Gemini відповів не в тому форматі"
+    for k in ("description", "brand", "size", "category", "condition", "color", "gender"):
+        v = t.get(k)  # інколи замість рядка приходить список, число або текст "null"
+        v = ", ".join(map(str, v)) if isinstance(v, list) else str(v).strip() if v is not None else None
+        t[k] = None if not v or v.lower() in ("null", "none") else v
     if not t.get("title") or not t.get("description"):
         return None, "Gemini не дав назву чи опис"
     t["title"] = str(t["title"]).strip()
@@ -429,8 +539,7 @@ def write_text(images, caption, olx):
 # ---------- Сховище: гілка photo-drafts ----------
 
 def git(*args, check=True):
-    r = subprocess.run(["git", "-C", str(PHOTO_DIR), *args], capture_output=True, text=True,
-                       encoding="utf-8", errors="replace")
+    r = run_git(args, PHOTO_DIR)
     if check and r.returncode:
         raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip()[:300]}")
     return r
@@ -438,54 +547,129 @@ def git(*args, check=True):
 
 def repo_init():
     if (PHOTO_DIR / ".git").exists():
+        # комп'ютер вимкнули посеред git — замок лишається, і кожен наступний запис на GitHub падав би
+        (PHOTO_DIR / ".git" / "index.lock").unlink(missing_ok=True)
         return
     PHOTO_DIR.parent.mkdir(parents=True, exist_ok=True)
-    r = subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", BRANCH, REPO_URL, str(PHOTO_DIR)],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if r.returncode:  # гілки ще немає — створюємо порожню
+    r = run_git(["clone", "-q", "--depth", "1", "--branch", BRANCH, REPO_URL, str(PHOTO_DIR)], timeout=900)
+    if r.returncode:
+        # порожню гілку створюємо, лише якщо GitHub точно відповів, що її немає: через обрив зв'язку
+        # порожня копія затерла б усі фото й чернетки (push у цю гілку завжди з force)
+        if run_git(["ls-remote", "--exit-code", "--heads", REPO_URL, BRANCH]).returncode != 2:
+            raise RuntimeError("git clone: " + r.stderr.strip()[:300])
         PHOTO_DIR.mkdir(parents=True, exist_ok=True)
         git("init", "-q")
         git("remote", "add", "origin", REPO_URL)
         git("checkout", "-q", "--orphan", BRANCH)
     git("config", "user.name", "olx-phone")
     git("config", "user.email", "olx-phone@users.noreply.github.com")
-    (PHOTO_DIR / ".gitignore").write_text(".tmp/\n")
+    (PHOTO_DIR / ".gitignore").write_text(".tmp/\n*.part\n")
     if not (PHOTO_DIR / "drafts.json").exists():
         save_db({"items": []})
     readme = PHOTO_DIR / "README.md"
     if not readme.exists():
-        readme.write_text("Службова гілка фото-бота (collector/photobot.py). Перезаписується щоразу, історії немає.\n")
+        readme.write_text("Службова гілка фото-бота (collector/photobot.py). Перезаписується щоразу, історії немає.\n",
+                          encoding="utf-8")
+
+
+def write_json(path, data, indent=None):
+    """Запис через тимчасовий файл: якщо комп'ютер вимкнеться посеред запису, лишиться попередня версія."""
+    tmp = path.with_name(path.name + ".part")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=indent)
+        f.flush()
+        os.fsync(f.fileno())
+    for attempt in range(5):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:  # Windows: файл саме хтось читає (антивірус, git)
+            if attempt == 4:
+                raise
+            time.sleep(0.2)
+
+
+def read_store(name):
+    """drafts.json / money.json. Пошкоджений файл відновлюємо з останнього коміту, а не вважаємо порожнім:
+    інакше наступний запис стер би всі речі, а expire() — і всі фото."""
+    path = PHOTO_DIR / name
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError) as e:
+        r = git("show", f"HEAD:{name}", check=False)
+        if r.returncode == 0:
+            db = json.loads(r.stdout)
+            log(name, "пошкоджено, відновлено з останнього збереження:", e)
+            write_json(path, db, 1)
+            return db
+        if isinstance(e, FileNotFoundError):
+            return {"items": []}
+        raise RuntimeError(f"{name} пошкоджено, відновити немає з чого: {e}")
 
 
 def load_db():
-    try:
-        return json.loads((PHOTO_DIR / "drafts.json").read_text(encoding="utf-8"))
-    except Exception:
-        return {"items": []}
+    with DB_LOCK:
+        return read_store("drafts.json")
 
 
 def save_db(db):
     db["updated"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-    (PHOTO_DIR / "drafts.json").write_text(json.dumps(db, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_json(PHOTO_DIR / "drafts.json", db, 1)
 
 
-def publish(msg, prune=False):
+# Відправка на GitHub іде в окремому потоці: push на поганому зв'язку триває хвилинами,
+# і раніше весь цей час бот не відповідав на кнопки й не приймав фото.
+PUB = {"prune": False, "fails": 0}
+PUB_EVENT = threading.Event()
+
+
+def publish(msg="photo-drafts", prune=False):
+    """Попросити зберегти зміни на GitHub. Повертається одразу; без зв'язку спроби тривають, доки не вийде."""
+    if prune:
+        PUB["prune"] = True
+    PUB_EVENT.set()
+
+
+def publish_now(msg="photo-drafts", prune=False):
     """Один коміт без історії: amend + force push. Старі фото зникають з GitHub разом із ним."""
-    git("add", "-A")
-    has_head = git("rev-parse", "-q", "--verify", "HEAD", check=False).returncode == 0
-    git("commit", "-q", "--amend", "-m", msg) if has_head else git("commit", "-q", "-m", msg)
-    last = ""
-    for _ in range(3):
-        r = git("push", "-q", "-f", "origin", f"HEAD:{BRANCH}", check=False)
-        if r.returncode == 0:
-            break
-        last = r.stderr.strip()[:200]
-        time.sleep(10)
-    else:
-        raise RuntimeError("git push: " + last)
+    with DB_LOCK:
+        git("add", "-A")
+        has_head = git("rev-parse", "-q", "--verify", "HEAD", check=False).returncode == 0
+        git("commit", "-q", "--amend", "-m", msg) if has_head else git("commit", "-q", "-m", msg)
+    r = git("push", "-q", "-f", "origin", f"HEAD:{BRANCH}", check=False)
+    if r.returncode:
+        raise RuntimeError("git push: " + r.stderr.strip()[:200])
     if prune:
         git("reflog", "expire", "--expire=now", "--all", check=False)
         git("gc", "-q", "--prune=now", check=False)
+
+
+def publisher():
+    while True:
+        PUB_EVENT.wait()
+        PUB_EVENT.clear()
+        prune, PUB["prune"] = PUB["prune"], False
+        try:
+            publish_now(prune=prune)
+        except Exception as e:
+            PUB["fails"] += 1
+            PUB["prune"] = PUB["prune"] or prune
+            log("publish:", e)
+            if PUB["fails"] == 4:
+                say(f"Не можу зберегти фото на GitHub: {e}\nНа комп'ютері все є, пробую далі сам.")
+            time.sleep(min(15 * PUB["fails"], 300))
+            PUB_EVENT.set()
+            continue
+        if PUB["fails"] >= 4:
+            say("GitHub знову працює, усі фото збережено ✅")
+        PUB["fails"] = 0
+
+
+def unpublished():
+    """Чи лишилося з минулого запуску щось не відправлене на GitHub."""
+    if git("status", "--porcelain", check=False).stdout.strip():
+        return True
+    head = git("rev-parse", "HEAD", check=False).stdout.strip()
+    return bool(head) and head != git("rev-parse", f"refs/remotes/origin/{BRANCH}", check=False).stdout.strip()
 
 
 def olx_item(text):
@@ -503,7 +687,7 @@ def olx_item(text):
     # немає в локальному items.json — оновити репозиторій і спробувати ще раз
     if not getattr(olx_item, "pulled", False):
         olx_item.pulled = True
-        subprocess.run(["git", "-C", str(ROOT), "pull", "-q", "--ff-only"], capture_output=True)
+        run_git(["pull", "-q", "--ff-only"], ROOT, timeout=120)
         try:
             return olx_item(text)
         finally:
@@ -631,7 +815,7 @@ SHAFA_PENDING = {}  # останнє посилання Shafa: дані чека
 
 def shafa_job(url):
     """Посилання Shafa у чат (окремим повідомленням) → назва/ціна/розмір/опис → чекаємо ВАШІ фото цієї речі."""
-    say("Дивлюся оголошення Shafa…")
+    say_now("Дивлюся оголошення Shafa…")
     info = shafa_fetch(url)
     if not info:
         say("Не вдалося відкрити це оголошення Shafa. Перевірте посилання або спробуйте пізніше.")
@@ -661,7 +845,7 @@ def olx_job(url, model=None, cards=False):
     """Посилання OLX у чат → фото з оголошення, тексти, картка (як для своїх фото).
     Фон не міняється (на фото продавців часто килимки й інші предмети — rembg приймає їх за річ);
     за бажанням — кнопка «🖼 Замінити фон», скасувати — «↩ Оригінальне фото»."""
-    say("Беру фото й опис з OLX…")
+    say_now("Беру фото й опис з OLX…")
     info, photos = olx_fetch(url)
     if not photos:
         say("Не вдалося взяти фото з цього оголошення (OLX не віддав сторінку). Спробуйте ще раз пізніше.")
@@ -687,6 +871,9 @@ def delete_item(did):
     return True
 
 
+ACTIVE = set()  # речі, які саме обробляються: папка вже є, а запису в drafts.json ще немає
+
+
 @locked
 def expire():
     db = load_db()
@@ -694,7 +881,7 @@ def expire():
     old = [i["id"] for i in db["items"] if i.get("created", "")[:10] < cut]
     known = {i["id"] for i in db["items"]}
     # папки без запису в drafts.json — залишки обробки, що впала
-    orphans = [d.name for d in PHOTO_DIR.glob("p*") if d.is_dir() and d.name not in known]
+    orphans = [d.name for d in PHOTO_DIR.glob("p*") if d.is_dir() and d.name not in known and d.name not in ACTIVE]
     if not old and not orphans:
         return
     for did in old + orphans:
@@ -741,18 +928,14 @@ def parse_weight_caption(cap):
 
 @locked
 def money_add(rec):
-    path = PHOTO_DIR / "money.json"
-    try:
-        db = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        db = {"items": []}
+    db = read_store("money.json")
     items = [rec] + db.get("items", [])
     for old in items[100:]:  # старі записи — разом із фото
         if old.get("ph"):
             (PHOTO_DIR / old["ph"]).unlink(missing_ok=True)
     db["items"] = items[:100]
     db["updated"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-    path.write_text(json.dumps(db, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_json(PHOTO_DIR / "money.json", db, 1)
     publish("photo-drafts", prune=len(items) > 100)
 
 
@@ -810,6 +993,14 @@ def weight_job(fid, cap):
 
 # ---------- Річ: група фото ----------
 
+NET_RETRIES = 5        # скільки разів відкладати річ, якщо Telegram не віддає фото
+NET_RETRY_SEC = 120
+
+
+class RetryLater(Exception):
+    """Немає зв'язку: задачу варто повторити трохи згодом."""
+
+
 def handle_group(group):
     caption = " ".join(c for c in group["captions"] if c).strip()
     caption, cap_cards, cap_focus = split_cards(caption)
@@ -820,12 +1011,13 @@ def handle_group(group):
     if mt:
         want_model, model_note = True, (model_note or mt.group(1)).strip()
         caption = caption[:mt.start()].strip()
-    olx = group.get("olx_info") or olx_item(caption) or shafa_for(caption)
+    olx = group.get("olx_info") or group.get("_olx") or olx_item(caption) or shafa_for(caption)
     did = new_id()
     folder = PHOTO_DIR / did
+    ACTIVE.add(did)
     folder.mkdir(parents=True)
     left = WORK.qsize()
-    say(f"Обробляю річ ({len(group['photos'])} фото)" + (f", ще {left} у черзі" if left else "") + "…")
+    say_now(f"Обробляю річ ({len(group['photos'])} фото)" + (f", ще {left} у черзі" if left else "") + "…")
     notes, got = [], []  # got: (n, im, keep)
     for n, ph in enumerate(group["photos"][:MAX_PHOTOS], 1):
         try:
@@ -833,6 +1025,11 @@ def handle_group(group):
         except Exception as e:
             log("download:", e)
             data = None
+        if not data and ph.get("file_id") and group.get("_net", 0) < NET_RETRIES:
+            # немає зв'язку з Telegram: краще обробити всю річ за кілька хвилин, ніж загубити фото
+            shutil.rmtree(folder, ignore_errors=True)
+            group["_olx"] = olx  # дані Shafa беруться один раз
+            raise RetryLater(f"фото {n} з {len(group['photos'])} не завантажилось")
         if not data:
             notes.append(f"фото {n}: не завантажилось")
             continue
@@ -893,11 +1090,7 @@ def handle_group(group):
         db = load_db()
         db["items"].insert(0, item)
         save_db(db)
-        try:
-            publish("photo-drafts")
-        except Exception as e:
-            say(f"Обробив, але не зміг зберегти на GitHub: {e}\nСпробую разом із наступною річчю.")
-            return
+        publish("photo-drafts")
     # результат у чат: альбом фото (по 10), потім картка з кнопками
     for i in range(0, len(previews), 10):
         part = previews[i:i + 10]
@@ -1084,6 +1277,9 @@ def on_await_text(text):
     """Відповідь на «Інший розмір» / «Своя ціна». True — текст використано."""
     if not AWAIT:
         return False
+    if re.search(r"https?://", text) or MODEL_TAG.match(text) or CARDS_TAG.match(text):
+        AWAIT.clear()  # це нова річ або команда, а не розмір чи ціна
+        return False
     db = load_db()
     item = next((i for i in db["items"] if i["id"] == AWAIT.get("id")), None)
     field = AWAIT.get("field")
@@ -1138,6 +1334,28 @@ COLLECT_HOWTO = ("Збір OLX: на комп'ютері відкрийте www.
                  "в трекер і напишу підсумок. Комп'ютер і цей бот мають бути увімкнені.")
 
 
+FILE_TRIES, FILE_NEXT = {}, {}  # файл збору чекає на зв'язок із GitHub: скільки спроб було, коли наступна
+FILE_MAX_TRIES = 10
+
+
+def _wait_net(path, e):
+    """Немає зв'язку з GitHub: файл лишаємо в «Завантаженнях» і пробуємо ще. True — буде нова спроба."""
+    import collect_run
+    n = FILE_TRIES[path] = FILE_TRIES.get(path, 0) + 1
+    if not isinstance(e, collect_run.NetError) or n >= FILE_MAX_TRIES:
+        FILE_TRIES.pop(path, None)
+        FILE_NEXT.pop(path, None)
+        return False
+    FILE_NEXT[path] = time.time() + min(60 * n, 600)
+    if n == 1:
+        say("Немає зв'язку з GitHub. Файл не загублено, спробую ще раз сам.")
+    return True
+
+
+def _ready(files):
+    return [p for p in files if FILE_NEXT.get(p, 0) <= time.time()]
+
+
 def _save_job(path):
     import collect_run  # collector/collect_run.py
     try:
@@ -1150,6 +1368,8 @@ def _save_job(path):
         log("збір:", r["line"])
     except Exception as e:
         log("збір: помилка", e)
+        if _wait_net(path, e):
+            return
         try:  # перейменувати, щоб не обробляти той самий файл по колу
             path.rename(path.with_name(time.strftime("olx-zbir-pomylka-%m%d-%H%M%S.json")))
         except Exception:
@@ -1174,6 +1394,8 @@ def _sent_job(path):
         log("черга:", msg)
     except Exception as e:
         log("черга: помилка", e)
+        if _wait_net(path, e):
+            return
         try:
             path.rename(path.with_name(time.strftime("olx-sent-pomylka-%m%d-%H%M%S.json")))
         except Exception:
@@ -1187,7 +1409,7 @@ def check_downloads():
     """Новий файл збору (або відправки черги) в «Завантаженнях» → зберегти у фоні (бот тим часом приймає фото)."""
     sys.path.insert(0, str(ROOT / "collector"))
     import collect_run
-    sent = collect_run.pending(collect_run.SENT_PATTERN)
+    sent = _ready(collect_run.pending(collect_run.SENT_PATTERN))
     if sent:
         path = sent[0]
         try:
@@ -1198,7 +1420,7 @@ def check_downloads():
         if COLLECT_LOCK.acquire(blocking=False):
             threading.Thread(target=_sent_job, args=(path,), daemon=True).start()
         return
-    files = collect_run.pending()
+    files = _ready(collect_run.pending())
     if not files:
         return
     path = files[0]
@@ -1209,7 +1431,8 @@ def check_downloads():
         return
     if not COLLECT_LOCK.acquire(blocking=False):
         return
-    say("Бачу новий збір OLX, додаю в трекер…")
+    if path not in FILE_TRIES:
+        say_now("Бачу новий збір OLX, додаю в трекер…")
     threading.Thread(target=_save_job, args=(path,), daemon=True).start()
 
 
@@ -1233,6 +1456,26 @@ def send_keyboard():
         pass
 
 
+_COLLECT_OPEN = {"ts": 0}
+
+
+def collect_in_chrome():
+    """Кнопка «🔄 Збір OLX» у трекері: відкрити www.olx.ua саме в Chrome, а не в браузері за замовчуванням."""
+    if time.time() - _COLLECT_OPEN["ts"] < 5:  # подвійний натиск
+        return True
+    exe = gemini_jobs.chrome_path()
+    if not exe:
+        log("збір: Chrome не знайдено (можна вказати CHROME_PATH у ~/.olx-env)")
+        return False
+    try:
+        subprocess.Popen([exe, "https://www.olx.ua/uk/"])
+    except OSError as e:
+        log("збір: Chrome не запустився:", e)
+        return False
+    _COLLECT_OPEN["ts"] = time.time()
+    return True
+
+
 def on_web_app_data(data):
     import olx_queue
     try:
@@ -1245,7 +1488,8 @@ def on_web_app_data(data):
             WORK.put({"rebg": str(d["rebg"])})
             say("Міняю фон на першому фото, це до хвилини…")
             return
-        n = olx_queue.set_queue(d.get("olxq") or [], ROOT)
+        ids = d.get("olxq") or []
+        n = olx_queue.set_queue(ids, ROOT)
     except Exception as e:
         log("черга: помилка", e)
         say(f"Черга: не вдалося прийняти список ({e})"[:4000])
@@ -1253,15 +1497,18 @@ def on_web_app_data(data):
     if not n:
         say("Черга: не знайшов цих оголошень у items.json.")
         return
-    say(f"Черга прийнята: {n}. Відкрийте www.olx.ua у Chrome на цьому комп'ютері — праворуч унизу з'явиться "
+    say(f"Черга прийнята: {n}" + (f" з {len(ids)} (решти немає в items.json)" if n < len(ids) else "") + ". Відкрийте www.olx.ua у Chrome на цьому комп'ютері — праворуч унизу з'явиться "
         "список, натисніть «Почати». Продавцям нічого не піде, доки ви не натиснете «Почати».")
+
+
+SENT_WARNED = {"on": False}
 
 
 def flush_sent(result=None):
     """Записати надіслані в replies.json (через collect_run.save_sent) і написати підсумок."""
     import collect_run, olx_queue, tempfile
     with COLLECT_LOCK:
-        pend = olx_queue.take_pending()
+        pend = olx_queue.pending_sent()
         if not pend:
             return
         path = pathlib.Path(tempfile.gettempdir()) / "olx-sent-ext.json"
@@ -1270,11 +1517,13 @@ def flush_sent(result=None):
             collect_run.save_sent(path)
         except Exception as e:
             log("черга: помилка", e)
-            with olx_queue.LOCK:  # повернути, щоб спробувати пізніше
-                old = olx_queue._read(olx_queue.PENDING_FILE, [])
-                olx_queue._write(olx_queue.PENDING_FILE, old + [p for p in pend if p not in old])
-            say(f"Черга OLX: не вдалося позначити «Надіслано»: {e}"[:4000])
+            olx_queue.touch_pending()  # список лишається на диску, наступна спроба за 10 хв
+            if not SENT_WARNED["on"]:
+                SENT_WARNED["on"] = True
+                say(f"Черга OLX: поки не вдалося позначити «Надіслано» ({e}). Список збережено, спробую ще сам."[:4000])
             return
+        SENT_WARNED["on"] = False
+        olx_queue.drop_pending(pend)
     r = result or {}
     msg = f"Черга OLX: надіслано {len(pend)}"
     if r.get("skipped"):
@@ -1702,7 +1951,7 @@ class _Work(queue.Queue):
 
     def _save(self, jobs):
         try:
-            PENDING_JOBS.write_text(json.dumps(jobs, ensure_ascii=False), encoding="utf-8")
+            write_json(PENDING_JOBS, jobs)
         except Exception as e:
             log("jobs:", e)
 
@@ -1725,6 +1974,14 @@ class _Work(queue.Queue):
         with DB_LOCK:
             self._save([j for j in self._load() if j.get("_k") != item.get("_k")])
 
+    def later(self, item, sec):
+        """Повторити задачу за sec секунд. На диску вона лишається, тож перезапуск її не загубить."""
+        with DB_LOCK:
+            self._save([item if j.get("_k") == item.get("_k") else j for j in self._load()])
+        t = threading.Timer(sec, super().put, (item,))
+        t.daemon = True
+        t.start()
+
     def resume(self):
         # задача, на якій бот падав уже тричі, — викидаємо, щоб не падати по колу
         jobs = [dict(j, _tries=j.get("_tries", 0) + 1) for j in self._load() if isinstance(j, dict)]
@@ -1742,6 +1999,7 @@ WORK = _Work()  # готові альбоми: обробляються по о�
 def worker():
     while True:
         g = WORK.get()
+        again = False
         try:
             if "cards_last" in g:
                 cards_last(g["cards_last"] if isinstance(g["cards_last"], str) else "")
@@ -1765,8 +2023,16 @@ def worker():
                 weight_job(g["weight"], g.get("cap") or "")
             else:
                 handle_group(g)
+        except RetryLater as e:
+            again = True
+            g = dict(g, _net=g.get("_net", 0) + 1)
+            log("відкладаю:", e, "спроба", g["_net"])
+            if g["_net"] == 1:
+                say_now("Telegram зараз погано віддає фото. Річ не загублена, спробую ще раз за дві хвилини.")
+            WORK.later(g, NET_RETRY_SEC)
         except Exception as e:
-            log("помилка:", e)
+            ACTIVE.clear()
+            log("помилка:", e, traceback.format_exc(limit=-3).replace("\n", " | "))
             if "model" in g and "photos" not in g and "olx" not in g:
                 say(f"Не вдалося зробити фото на моделі: {e}"[:4000])
             elif "rebg" in g or "unbg" in g:
@@ -1780,8 +2046,161 @@ def worker():
                 except Exception as e2:
                     log("expire:", e2)
         finally:
-            WORK.finished(g)
+            ACTIVE.clear()
+            if not again:
+                WORK.finished(g)
             WORK.task_done()
+
+
+GROUPS_FILE = pathlib.Path.home() / ".olx-photobot-groups.json"
+
+
+def groups_save(groups, order):
+    """Фото, що ще збираються в альбом: Telegram їх удруге не віддасть, тож перезапуск не має їх губити."""
+    try:
+        write_json(GROUPS_FILE, [[k, groups[k]] for k in order])
+    except Exception as e:
+        log("groups:", e)
+
+
+def groups_load():
+    try:
+        saved = [(k, dict(g, ts=time.time())) for k, g in json.loads(GROUPS_FILE.read_text(encoding="utf-8")) if g["photos"]]
+    except Exception:
+        saved = []
+    return dict(saved), [k for k, _ in saved]
+
+
+def group_sec(key):
+    """Альбом Telegram приходить за секунди; окремі фото чекаємо GROUP_SEC."""
+    return 4 if key != "solo" else GROUP_SEC
+
+
+def handle_update(u, st):
+    """Одне оновлення від Telegram. st — стан розмови: groups, order, weight."""
+    groups, order = st["groups"], st["order"]
+    cb = u.get("callback_query")
+    if cb:
+        if str(cb["from"]["id"]) != CHAT:
+            return
+        d = cb.get("data") or ""
+        if d.startswith("del:"):
+            hint = "Фото видалено" if delete_item(d[4:]) else "Вже видалено"
+        elif d.startswith("bg:"):
+            WORK.put({"rebg": d[3:]})
+            hint = "Міняю фон, це до хвилини…"
+        elif d.startswith("ub:"):
+            WORK.put({"unbg": d[3:]})
+            hint = "Повертаю оригінал…"
+        elif d.startswith("md:"):
+            WORK.put({"model": d[3:]})
+            hint = "Роблю фото в стилі, 1–3 хв…"
+        elif d.startswith("cd:"):
+            WORK.put({"cards": d[3:]})
+            hint = "Роблю картки: спина і деталі…"
+        elif d.startswith("ms:"):
+            _, sdid, sshot = (d.split(":") + ["", ""])[:3]
+            WORK.put({"model_shot": sdid, "shot": sshot})
+            hint = "Роблю інший варіант картки…"
+        elif d.startswith("um:"):
+            hint = "ШІ-фото прибрано" if unmodel(d[3:]) else "ШІ-фото вже немає"
+        else:
+            try:
+                hint = on_card(cb)
+            except Exception as e:
+                log("card:", e)
+                hint = "Помилка, спробуйте ще раз"
+        tg("answerCallbackQuery", {"callback_query_id": cb["id"], "text": hint})
+        return
+    msg = u.get("message") or {}
+    if str((msg.get("chat") or {}).get("id")) != CHAT:
+        return  # бот лише для власника
+    if msg.get("web_app_data"):
+        on_web_app_data(msg["web_app_data"].get("data") or "")
+        return
+    fid = photo_of(msg)
+    cap = msg.get("caption") or ""
+    if fid and not msg.get("media_group_id") and (WEIGHT_CMD.match(cap) or
+                                                  (time.time() - st["weight"] < WEIGHT_WAIT_SEC and not KEEP_RE.search(cap))):
+        st["weight"] = 0
+        WORK.put({"weight": fid, "cap": cap})
+        return
+    if msg.get("text") and WEIGHT_CMD.match(msg["text"]):
+        if parse_weight_caption(msg["text"])[0]:  # «/vaga 850 г …» — фото не потрібне
+            WORK.put({"weight": None, "cap": msg["text"]})
+            return
+        st["weight"] = time.time()
+        say("Надішліть ОДНЕ фото речі, краще на вагах, щоб було видно табло. "
+            "Я прочитаю вагу і додам запис у вкладку «Гроші».")
+        return
+    if fid and STYLE_CMD.match(cap):
+        try:
+            n = model_photo.add_style(load(download(fid)))
+            say(f"Еталон стилю збережено ✅ ({n} з {model_photo.MAX_STYLE}). Тепер «👗 На моделі» під карткою "
+                "або #модель у підписі робить фото в цьому стилі. Скинути: /stil очистити")
+        except Exception as e:
+            log("set_style:", e)
+            say(f"Не вдалося зберегти еталон: {e}")
+        return
+    if fid and BG_CMD.match(cap):
+        try:
+            set_bg(fid)
+        except Exception as e:
+            log("set_bg:", e)
+            say(f"Не вдалося зберегти фон: {e}")
+        return
+    if fid:
+        keep = None
+        m = KEEP_RE.search(cap)
+        if m:
+            keep = m.group(0).lower()
+        key = msg.get("media_group_id") or "solo"
+        if key not in groups:
+            groups[key] = {"photos": [], "captions": []}
+            order.append(key)
+        g = groups[key]
+        if any(p.get("m") == msg.get("message_id") for p in g["photos"]):
+            return  # те саме фото вдруге (бот перезапустився, не встигнувши підтвердити)
+        g["photos"].append({"file_id": fid, "keep": keep, "m": msg.get("message_id")})
+        if cap and not keep:
+            g["captions"].append(cap)
+        g["ts"] = time.time()
+        # новий альбом почався — попередні окремі фото вже повна річ
+        if key != "solo" and "solo" in groups:
+            WORK.put(groups.pop("solo"))
+            order.remove("solo")
+    elif msg.get("text") and not msg["text"].startswith("/") and on_await_text(msg["text"]):
+        pass
+    elif msg.get("text") and not order and SHAFA_LINK.search(msg["text"]) and not OLX_LINK.search(msg["text"]):
+        WORK.put({"shafa": SHAFA_LINK.search(msg["text"]).group(0)})
+    elif msg.get("text") and not order and OLX_LINK.search(msg["text"]):
+        txt = msg["text"]
+        before, cards, focus = split_cards(txt)
+        mt = MODEL_TAG.search(before)
+        WORK.put({"olx": OLX_LINK.search(txt).group(0), "cards": (focus or True) if cards else False,
+                  "model": (mt.group(1).strip() if mt else None) if (mt or AUTO_MODEL or cards) else None})
+        if WORK.qsize() > 1:
+            say_now(f"Прийняв посилання, у черзі {WORK.qsize()}.")
+    elif msg.get("text"):
+        rest = handle_text(msg["text"])
+        if rest and order:
+            g = groups[order[-1]]  # текст — підпис до останньої речі
+            g["captions"].append(rest)
+            g["ts"] = time.time()
+        elif rest and CARDS_TAG.match(rest):
+            # «картки [що крупно]» окремим повідомленням — спина і деталі для останньої речі
+            WORK.put({"cards_last": split_cards(rest)[2] or True})
+            say("Прийняв «картки»: зроблю спину і деталі крупним планом для останньої речі.")
+        elif rest and MODEL_TAG.match(rest):
+            # «стиль [деталі] [картки …]» окремим повідомленням — для останньої речі
+            # (через чергу: якщо посилання OLX ще обробляється, спершу дочекаємося його)
+            before, with_cards, focus = split_cards(rest)
+            WORK.put({"model_last": MODEL_TAG.match(before).group(1).strip()})
+            if with_cards:
+                WORK.put({"cards_last": focus or True})
+            say("Прийняв «стиль»" + (" і «картки»" if with_cards else "") + ": роблю для останньої речі.")
+        elif rest:
+            say("Спершу надішліть фото. /help — як користуватися.")
 
 
 def main():
@@ -1802,6 +2221,9 @@ def main():
     if n:
         say(f"Бот перезапустився посеред роботи — доробляю незавершене ({n}).")
     threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=publisher, daemon=True).start()
+    if unpublished():
+        publish()
     sys.path.insert(0, str(ROOT / "collector"))
     import olx_queue
     try:
@@ -1809,12 +2231,14 @@ def main():
         log("черга: розширення може брати її з http://127.0.0.1:%d" % olx_queue.PORT)
     except OSError as e:
         log("черга: порт зайнятий —", e)
+    olx_queue.ON_COLLECT = collect_in_chrome
     if not KB_FLAG.exists():
         send_keyboard()
     # Альбоми, що ще збираються: ключ — media_group_id альбому Telegram (кожен альбом — окрема річ).
     # Фото без альбому, надіслані підряд з паузою < GROUP_SEC, — одна річ.
-    offset, last_expire, groups, order = None, 0, {}, []
-    weight_wait = 0  # після /vaga без фото наступне фото — для ваги
+    groups, order = groups_load()
+    st = {"groups": groups, "order": order, "weight": 0}  # weight: після /vaga без фото наступне фото — для ваги
+    offset, last_expire, down = None, 0, 0
     while True:
         if time.time() - last_expire > 6 * 3600:
             try:
@@ -1822,136 +2246,30 @@ def main():
             except Exception as e:
                 log("expire:", e)
             last_expire = time.time()
-        wait = 25 if not groups else max(1, int(min(GROUP_SEC - (time.time() - g["ts"]) for g in groups.values())) + 1)
+        wait = 25 if not groups else max(1, int(min(group_sec(k) - (time.time() - g["ts"]) for k, g in groups.items())) + 1)
         q = {"timeout": wait, "allowed_updates": ["message", "callback_query"]}
         if offset:
             q["offset"] = offset
         ups = tg("getUpdates", q, timeout=wait + 15)
-        if ups is None:
+        online = ups is not None
+        if not online:
+            down = down or time.time()
             time.sleep(5)
-            ups = []
-        for u in ups:
+        elif down:
+            log(f"telegram: зв'язок відновився, не було {int(time.time() - down)} с")
+            down = 0
+        for u in ups or []:
             offset = u["update_id"] + 1
-            cb = u.get("callback_query")
-            if cb:
-                if str(cb["from"]["id"]) != CHAT:
-                    continue
-                d = cb.get("data") or ""
-                if d.startswith("del:"):
-                    hint = "Фото видалено" if delete_item(d[4:]) else "Вже видалено"
-                elif d.startswith("bg:"):
-                    WORK.put({"rebg": d[3:]})
-                    hint = "Міняю фон, це до хвилини…"
-                elif d.startswith("ub:"):
-                    WORK.put({"unbg": d[3:]})
-                    hint = "Повертаю оригінал…"
-                elif d.startswith("md:"):
-                    WORK.put({"model": d[3:]})
-                    hint = "Роблю фото в стилі, 1–3 хв…"
-                elif d.startswith("cd:"):
-                    WORK.put({"cards": d[3:]})
-                    hint = "Роблю картки: спина і деталі…"
-                elif d.startswith("ms:"):
-                    _, sdid, sshot = (d.split(":") + ["", ""])[:3]
-                    WORK.put({"model_shot": sdid, "shot": sshot})
-                    hint = "Роблю інший варіант картки…"
-                elif d.startswith("um:"):
-                    hint = "ШІ-фото прибрано" if unmodel(d[3:]) else "ШІ-фото вже немає"
-                else:
-                    try:
-                        hint = on_card(cb)
-                    except Exception as e:
-                        log("card:", e)
-                        hint = "Помилка, спробуйте ще раз"
-                tg("answerCallbackQuery", {"callback_query_id": cb["id"], "text": hint})
-                continue
-            msg = u.get("message") or {}
-            if str((msg.get("chat") or {}).get("id")) != CHAT:
-                continue  # бот лише для власника
-            if msg.get("web_app_data"):
-                on_web_app_data(msg["web_app_data"].get("data") or "")
-                continue
-            fid = photo_of(msg)
-            cap = msg.get("caption") or ""
-            if fid and not msg.get("media_group_id") and (WEIGHT_CMD.match(cap) or
-                                                          (time.time() - weight_wait < WEIGHT_WAIT_SEC and not KEEP_RE.search(cap))):
-                weight_wait = 0
-                WORK.put({"weight": fid, "cap": cap})
-                continue
-            if msg.get("text") and WEIGHT_CMD.match(msg["text"]):
-                if parse_weight_caption(msg["text"])[0]:  # «/vaga 850 г …» — фото не потрібне
-                    WORK.put({"weight": None, "cap": msg["text"]})
-                    continue
-                weight_wait = time.time()
-                say("Надішліть ОДНЕ фото речі, краще на вагах, щоб було видно табло. "
-                    "Я прочитаю вагу і додам запис у вкладку «Гроші».")
-                continue
-            if fid and STYLE_CMD.match(cap):
-                try:
-                    n = model_photo.add_style(load(download(fid)))
-                    say(f"Еталон стилю збережено ✅ ({n} з {model_photo.MAX_STYLE}). Тепер «👗 На моделі» під карткою "
-                        "або #модель у підписі робить фото в цьому стилі. Скинути: /stil очистити")
-                except Exception as e:
-                    log("set_style:", e)
-                    say(f"Не вдалося зберегти еталон: {e}")
-                continue
-            if fid and BG_CMD.match(cap):
-                try:
-                    set_bg(fid)
-                except Exception as e:
-                    log("set_bg:", e)
-                    say(f"Не вдалося зберегти фон: {e}")
-                continue
-            if fid:
-                keep = None
-                m = KEEP_RE.search(cap)
-                if m:
-                    keep = m.group(0).lower()
-                key = msg.get("media_group_id") or "solo"
-                if key not in groups:
-                    groups[key] = {"photos": [], "captions": []}
-                    order.append(key)
-                g = groups[key]
-                g["photos"].append({"file_id": fid, "keep": keep})
-                if cap and not keep:
-                    g["captions"].append(cap)
-                g["ts"] = time.time()
-                # новий альбом почався — попередні окремі фото вже повна річ
-                if key != "solo" and "solo" in groups:
-                    WORK.put(groups.pop("solo"))
-                    order.remove("solo")
-            elif msg.get("text") and not msg["text"].startswith("/") and on_await_text(msg["text"]):
-                pass
-            elif msg.get("text") and not order and SHAFA_LINK.search(msg["text"]) and not OLX_LINK.search(msg["text"]):
-                WORK.put({"shafa": SHAFA_LINK.search(msg["text"]).group(0)})
-            elif msg.get("text") and not order and OLX_LINK.search(msg["text"]):
-                txt = msg["text"]
-                before, cards, focus = split_cards(txt)
-                mt = MODEL_TAG.search(before)
-                WORK.put({"olx": OLX_LINK.search(txt).group(0), "cards": (focus or True) if cards else False,
-                          "model": (mt.group(1).strip() if mt else None) if (mt or AUTO_MODEL or cards) else None})
-                if WORK.qsize() > 1:
-                    say(f"Прийняв посилання, у черзі {WORK.qsize()}.")
-            elif msg.get("text"):
-                rest = handle_text(msg["text"])
-                if rest and order:
-                    g = groups[order[-1]]  # текст — підпис до останньої речі
-                    g["captions"].append(rest)
-                    g["ts"] = time.time()
-                elif rest and CARDS_TAG.match(rest):
-                    # «картки [що крупно]» окремим повідомленням — спина і деталі для останньої речі
-                    WORK.put({"cards_last": split_cards(rest)[2] or True})
-                    say("Прийняв «картки»: зроблю спину і деталі крупним планом для останньої речі.")
-                elif rest and MODEL_TAG.match(rest):
-                    # «стиль [деталі] [картки …]» окремим повідомленням — для останньої речі
-                    # (через чергу: якщо посилання OLX ще обробляється, спершу дочекаємося його)
-                    before, with_cards, focus = split_cards(rest)
-                    WORK.put({"model_last": MODEL_TAG.match(before).group(1).strip()})
-                    if with_cards:
-                        WORK.put({"cards_last": focus or True})
-                    say("Прийняв «стиль»" + (" і «картки»" if with_cards else "") + ": роблю для останньої речі.")
-                elif rest:
-                    say("Спершу надішліть фото. /help — як користуватися.")
+            before = [(k, len(groups[k]["photos"]), len(groups[k]["captions"])) for k in order]
+            try:
+                handle_update(u, st)
+            except Exception as e:  # збій на одному повідомленні не має зупиняти бота
+                log("оновлення:", e, traceback.format_exc(limit=-3).replace("\n", " | "))
+                say(f"Не вдалося обробити повідомлення: {e}\nСпробуйте надіслати його ще раз."[:4000])
+            if before != [(k, len(groups[k]["photos"]), len(groups[k]["captions"])) for k in order]:
+                groups_save(groups, order)
+        if online and outbox_waiting():
+            threading.Thread(target=outbox_flush, daemon=True).start()
         try:
             check_downloads()
         except Exception as e:
@@ -1962,15 +2280,15 @@ def main():
                 threading.Thread(target=flush_sent, daemon=True).start()
         except Exception as e:
             log("черга:", e)
-        for key in list(order):
-            g = groups[key]
-            # альбом Telegram приходить за секунди; окремі фото чекаємо GROUP_SEC
-            if time.time() - g["ts"] >= (4 if key != "solo" else GROUP_SEC):
+        # зв'язку не було — решта фото альбому могла ще не дійти, тож річ поки не закриваємо
+        for key in list(order) if online else []:
+            if time.time() - groups[key]["ts"] >= group_sec(key):
                 WORK.put(groups.pop(key))
                 order.remove(key)
+                groups_save(groups, order)
                 n = WORK.qsize()
                 if n > 1:
-                    say(f"Прийняв річ, у черзі {n}. Результати надсилатиму по одній.")
+                    say_now(f"Прийняв річ, у черзі {n}. Результати надсилатиму по одній.")
 
 
 def test(src, dst):
@@ -1983,7 +2301,7 @@ def test(src, dst):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--init"]:  # перевірка доступу до GitHub під час установки
         repo_init()
-        publish("photo-drafts")
+        publish_now()
         print("OK: гілку photo-drafts збережено на GitHub")
     elif len(sys.argv) == 4 and sys.argv[1] == "--test":
         PHOTO_DIR.mkdir(parents=True, exist_ok=True)

@@ -42,7 +42,9 @@
     const dt = new DataTransfer();
     for (const [k, p] of it.photos.entries()) {
       const path = p.proc && !p.keep ? p.proc : p.orig;
-      const b = await (await fetch(RAW + path)).blob();
+      const r = await fetch(RAW + path, { cache: "no-store" });
+      const b = r.ok ? await r.blob() : null; /* інакше в чернетку пішов би текст «404» замість фото */
+      if (!b || !b.size) throw new Error(`фото ${k + 1} ще немає на GitHub — спробуйте за хвилину`);
       dt.items.add(new File([b], `${it.id}_${k + 1}.jpg`, { type: "image/jpeg" }));
     }
     inp.files = dt.files;
