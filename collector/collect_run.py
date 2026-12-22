@@ -18,6 +18,9 @@
 """
 import json, os, pathlib, shutil, subprocess, sys, tempfile, time
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from gitrun import run_git  # noqa: E402
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PATTERN = "olx-found*.json"  # Chrome може дописати « (1)»
 SENT_PATTERN = "olx-sent*.json"  # закладка «Черга OLX» (collector/send_queue.js)
@@ -29,15 +32,20 @@ def _run(cmd, timeout=300):
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
+class NetError(RuntimeError):
+    """Немає зв'язку з GitHub: файл збору цілий, варто повторити пізніше."""
+
+
 def git(*args, timeout=180):
-    return _run(["git", *args], timeout=timeout)
+    r = run_git(args, ROOT, timeout)
+    return r.returncode, r.stdout + r.stderr
 
 
 def sync_main():
     """Робоча копія = точно origin/main. Локальних правок тут бути не повинно (це копія для бота)."""
     code, out = git("fetch", "-q", "origin", "main")
     if code:
-        raise RuntimeError("git fetch: " + out.strip()[:200])
+        raise NetError("git fetch: " + out.strip()[:200])
     git("checkout", "-q", "main")
     code, out = git("reset", "-q", "--hard", "origin/main")
     if code:
@@ -105,7 +113,7 @@ def save_sent(path):
             return res
         time.sleep(5)
     sync_main()
-    raise RuntimeError("не вдалося зберегти на GitHub (git push): " + out.strip()[:200])
+    raise NetError("не вдалося зберегти на GitHub (git push): " + out.strip()[:200])
 
 
 def save(path):
@@ -141,7 +149,7 @@ def save(path):
         time.sleep(5)
     if not pushed:
         sync_main()
-        raise RuntimeError("не вдалося зберегти на GitHub (git push): " + out.strip()[:200])
+        raise NetError("не вдалося зберегти на GitHub (git push): " + out.strip()[:200])
 
     new = 0
     try:

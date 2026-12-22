@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 // fileURLToPath, а не .pathname: на Windows .pathname дає "/C:/..." і файли не читаються
 const root = fileURLToPath(new URL("../", import.meta.url));
 const rulesSrc = fs.readFileSync(root + "rules.js", "utf8");
-const R = vm.runInNewContext(rulesSrc + "\n;({BRANDS,brandByTitle,sizesOf,fits,nq})", {});
-const { BRANDS, brandByTitle, sizesOf, fits, nq } = R;
+const R = vm.runInNewContext(rulesSrc + "\n;({BRANDS,brandByTitle,sizesOf,fits,nq,olxPriceUah,goneOk})", {});
+const { BRANDS, brandByTitle, sizesOf, fits, nq, olxPriceUah, goneOk } = R;
 
 const DAYS = 30, PAGES = 2, LIMIT = 50;
 const OLX = "https://www.olx.ua";
@@ -44,7 +44,7 @@ for (const b of BRANDS) {
         const title = String(o.title || "").trim();
         const brand = brandByTitle(title) || brandFromParam(o);
         if (brand !== b.id) continue;
-        const it = { id, title, price: +param(o, "price") || 0, url: String(o.url).replace("/d/obyavlenie/", "/d/uk/obyavlenie/"), brand };
+        const it = { id, title, price: olxPriceUah(o), url: String(o.url).replace("/d/obyavlenie/", "/d/uk/obyavlenie/"), brand };
         const sz = String(param(o, "size") || ""); if (sz) it.size = sz;
         const sizes = sizesOf(sz + " " + title); if (sizes.length) it.sizes = sizes;
         if (!fits(it)) continue;
@@ -79,6 +79,10 @@ const worker = async () => {
   }
 };
 await Promise.all([worker(), worker(), worker(), worker()]);
+if (!goneOk(gone.length, todo.length)) {
+  errors.push(`перевірка знятих: ${gone.length} з ${todo.length} — схоже на збій OLX, не враховую`);
+  gone.length = 0;
+}
 
 fs.writeFileSync(root + "found.json", JSON.stringify({ items, gone }, null, 1));
 console.log(`знайдено: ${items.length}, знятих: ${gone.length}, помилок: ${errors.length}`);

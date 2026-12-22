@@ -22,6 +22,7 @@ Telegram mini app: OLX → Vinted. Список оголошень — `items.js
 
 - Напряму (сервер, телефон чи Node.js на комп'ютері) OLX тепер відповідає 403, тому пошук іде у вашому звичайному браузері.
 - У трекері зверху кнопка **«🔄 Збір OLX»** відкриває www.olx.ua. Там натискаєте закладку **«Збір OLX»** (код — `collector/bookmarklet.txt`). Внизу сторінки видно хід збору; наприкінці браузер зберігає `olx-found.json` у «Завантаження».
+- Якщо інтернет рветься, бот нічого не губить: невідправлені повідомлення чекають у `~/.olx-photobot-outbox`, незібрані альбоми — у `~/.olx-photobot-groups.json`, запис на GitHub повторюється у фоні. Перевірка: `python -m unittest discover -s collector -p "test_*.py"`.
 - Фото-бот на комп'ютері (`collector/photobot.py`) сам помічає цей файл, запускає `collector/collect_run.py` (`merge.py` → push `items.json` у main → `deals.mjs`) і пише підсумок у Telegram. Збір продавцям нічого не пише. Claude для цього не потрібен.
 - Інша папка завантажень — рядок `OLX_DOWNLOADS=шлях` у `%USERPROFILE%\.olx-env`.
 

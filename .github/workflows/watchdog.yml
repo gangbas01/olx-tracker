@@ -22,5 +22,5 @@ jobs:
           age=$(( ( $(date +%s) - last ) / 3600 ))
           echo "items.json оновлено $age год тому"
           if [ "$age" -ge 36 ]; then
-            python3 collector/notify.py "Сторож: збору OLX не було вже $age год. Перевірте телефон (заряд, Wi-Fi, Termux)."
+            python3 collector/notify.py "Сторож: збору OLX не було вже $age год. Натисніть «Збір OLX» у трекері, комп'ютер і бот мають бути увімкнені."
           fi

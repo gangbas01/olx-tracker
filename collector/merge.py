@@ -40,6 +40,8 @@ for it in items:
     if it["id"] in gone and not it.get("gone"):
         it["gone"] = today
         marked += 1
+    elif it.get("gone") and it["id"] in found_by_id and it["id"] not in gone:
+        del it["gone"]  # знову в пошуку OLX: продавець повернув оголошення (або минула перевірка помилилась)
 before = len(items)
 items = [i for i in items if i["added"] >= cutoff]
 pruned = before - len(items)

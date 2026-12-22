@@ -20,7 +20,9 @@
   const MONTHS=["січень","лютий","березень","квітень","травень","червень","липень","серпень","вересень","жовтень","листопад","грудень"];
   const haptic=()=>{try{tg.HapticFeedback.selectionChanged()}catch(e){}};
   const RAW="https://raw.githubusercontent.com/gangbas01/olx-tracker/photo-drafts/";
-  let recs=[],idx=[],loaded=false,filt="open",month=new Date().toISOString().slice(0,7),olx=null,showStats=false;
+  /* дата за місцевим часом: toISOString — це UTC, і продаж уночі 1 числа потрапляв у попередній місяць */
+  function ymd(t){const d=t?new Date(t):new Date(),z=n=>String(n).padStart(2,"0");return d.getFullYear()+"-"+z(d.getMonth()+1)+"-"+z(d.getDate())}
+  let recs=[],idx=[],loaded=false,filt="open",month=ymd().slice(0,7),olx=null,showStats=false;
   const THUMB={};
 
   /* налаштування: тариф Віталія €/кг, запас на пакування, цільовий ROI (для підказки ціни) */
@@ -32,7 +34,7 @@
   const fbRate=()=>{const v=PC.uahPerEur?1/PC.uahPerEur:(PC.eurPerUsd&&PC.uahPerUsd?PC.eurPerUsd/PC.uahPerUsd:0);return v>0?v:0.0203};
   let RATE={v:fbRate(),d:"",src:"rules"};
   try{const c=JSON.parse(localStorage.getItem("m_rate")||"null");if(c&&c.v>0)RATE=c}catch(e){}
-  const today=()=>new Date().toISOString().slice(0,10);
+  const today=()=>ymd();
   async function loadRate(){
     if(RATE.src==="nbu"&&RATE.d===today())return;
     try{
@@ -67,11 +69,16 @@
   const sold=r=>stOf(r)==="sold"||stOf(r)==="paid";
   const off=r=>["wait","fail","pause"].includes(stOf(r));   /* не рахуються в балансі */
   const NEXT={wait:["bought","Куплено"],bought:["sold","Продано"],sold:["paid","Гроші прийшли"]};
-  const mOf=r=>(r.sd?new Date(r.sd):new Date()).toISOString().slice(0,7);
+  const mOf=r=>ymd(r.sd).slice(0,7);
 
   /* зберігання */
   const save=r=>{store.set("m_"+r.id,JSON.stringify(r))};
-  const saveIdx=()=>store.set("m_idx",JSON.stringify(idx));
+  /* Список записів спільний для телефона й комп'ютера: перед записом беремо свіжий, щоб не стерти додане на іншому пристрої */
+  async function saveIdx(add,del){
+    let cur;try{cur=JSON.parse((await store.getAll(["m_idx"])).m_idx||"[]")}catch(e){cur=idx}
+    idx=[...new Set([...cur,...idx,...(add?[add]:[])])].filter(i=>i!==del&&!gone.has(i));
+    return store.set("m_idx",JSON.stringify(idx))}
+  const gone=new Set(); /* видалені в цьому сеансі */
   function parse(s){try{const o=JSON.parse(s);return o&&o.id?o:null}catch(e){return null}}
 
   /* записи з фото-бота (/vaga): money.json у гілці photo-drafts */
@@ -86,11 +93,14 @@
   const pending=()=>inbox.filter(i=>!skip.includes(i.id)&&!recs.some(r=>r.bid===i.id));
   async function load(){
     loaded=true;
-    const a=await store.getAll(["m_idx","m_cfg","m_skip"]);
-    try{idx=JSON.parse(a.m_idx||"[]")}catch(e){idx=[]}
+    let a,m;
+    try{a=await store.getAll(["m_idx","m_cfg","m_skip"]);idx=JSON.parse(a.m_idx||"[]");
+      m=await store.getAll(idx.flatMap(i=>["m_"+i,"mp_"+i]))}
+    catch(e){ /* не показуємо «записів немає»: новий запис поверх стер би список */
+      const bx=el("div","empty","Не вдалося прочитати записи з Telegram. Вони не втрачені, перевірте зв'язок.");
+      bx.append(el("br"),btn("Спробувати ще раз","",load));mwrap.replaceChildren(bx);loaded=false;return}
     try{Object.assign(CFG,JSON.parse(a.m_cfg||"{}"))}catch(e){}
     try{skip=JSON.parse(a.m_skip||"[]")}catch(e){skip=[]}
-    const m=await store.getAll(idx.flatMap(i=>["m_"+i,"mp_"+i]));
     recs=idx.map(i=>parse(m["m_"+i])).filter(Boolean);
     idx.forEach(i=>{if(m["mp_"+i])THUMB[i]=m["mp_"+i]});
     render();loadRate();loadInbox();
@@ -256,11 +266,11 @@
       if(+r.w>0){if(r.k==null||r.k==="")r.k=CFG.k;if(r.pk==null||r.pk==="")r.pk=CFG.pk}
       if(+r.p>0&&(stOf(r)==="wait"||stOf(r)==="bought")){r.st="sold";r.sd=r.sd||Date.now()}
       if(!(+r.p>0)&&sold(r)){alert("Вкажіть ціну продажу");soldSec.querySelector("input").focus();return}
-      if(isNew){idx.push(r.id);saveIdx();recs.push(r)}
+      if(isNew){idx.push(r.id);saveIdx(r.id);recs.push(r)}
       if(newThumb){THUMB[r.id]=newThumb;store.set("mp_"+r.id,newThumb)}
       save(r);haptic();closeSheet();render()}));
     if(!isNew)bar.append(btn("🗑","d mdel",()=>{if(!confirm("Видалити «"+(r.t||"річ")+"»?"))return;
-      idx=idx.filter(i=>i!==r.id);recs=recs.filter(x=>x!==r);saveIdx();store.set("m_"+r.id,"");store.set("mp_"+r.id,"");delete THUMB[r.id];closeSheet();render()}));
+      gone.add(r.id);idx=idx.filter(i=>i!==r.id);recs=recs.filter(x=>x!==r);saveIdx(null,r.id);store.set("m_"+r.id,"");store.set("mp_"+r.id,"");delete THUMB[r.id];closeSheet();render()}));
     sheet.append(bar);
     if(opts.focusSale)setTimeout(()=>{soldSec.scrollIntoView({block:"center"});soldSec.querySelector("input").focus()},50);
     if(opts.photo)usePhoto(opts.photo);
