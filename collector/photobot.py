@@ -1273,6 +1273,36 @@ def on_card(cb):
 
 
 @locked
+def _mark_drafted(ids):
+    """Позначити речі «Чернетка створена» (вони вже є на Vinted). Повертає змінені речі."""
+    db = load_db()
+    changed = [i for i in db["items"] if i["id"] in set(ids) and i.get("status", "new") in ("new", "q")]
+    for i in changed:
+        i["status"] = "draft"
+    if changed:
+        save_db(db)
+    return changed
+
+
+def on_drafted(ids):
+    """Розширення Vinted повідомило, що ці речі вже на Vinted: прибрати їх із черги «В чернетку»."""
+    changed = _mark_drafted(ids)
+    if not changed:
+        return
+    for i in changed:
+        try:
+            refresh_card(i)
+        except Exception as e:
+            log("drafted: картка", i["id"], e)
+    try:
+        with DB_LOCK:
+            publish("photo-drafts")
+    except Exception as e:
+        log("drafted: publish", e)
+    log("drafted: з черги прибрано", len(changed))
+
+
+@locked
 def on_await_text(text):
     """Відповідь на «Інший розмір» / «Своя ціна». True — текст використано."""
     if not AWAIT:
@@ -2227,7 +2257,7 @@ def main():
     sys.path.insert(0, str(ROOT / "collector"))
     import olx_queue
     try:
-        olx_queue.serve(lambda r: flush_sent(r))
+        olx_queue.serve(lambda r: flush_sent(r), on_drafted)
         log("черга: розширення може брати її з http://127.0.0.1:%d" % olx_queue.PORT)
     except OSError as e:
         log("черга: порт зайнятий —", e)
