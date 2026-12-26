@@ -30,7 +30,7 @@
     const s=it.vs||"none",c=el("div","card");c.dataset.s=s;c.style.setProperty("--c",s==="none"?"var(--st-new)":VST[s][1]);
     const ph=el("div","ph");
     ph.textContent=(it.brand||it.title||"?").charAt(0).toUpperCase();
-    if(it.photo){const im=new Image();im.loading="lazy";im.referrerPolicy="no-referrer";im.alt="";im.src=it.photo;im.onerror=()=>im.remove();ph.append(im)}
+    gallery(ph,it.photos&&it.photos.length?it.photos:[it.photo],"v_"+it.id);
     if(s!=="none")ph.append(el("span","pill",VST[s][0]));
     c.append(ph);
     const b=el("div","b");

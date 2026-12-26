@@ -1,4 +1,4 @@
-/* money.js — вкладка «Гроші»: облік покупок (OLX + доставка), продажів на Vinted, чистого прибутку,
+/* money.js — «Куплені речі» (відкривається з вкладки «Гроші», gm.js): облік покупок (OLX + доставка), продажів на Vinted, чистого прибутку,
    підсумків за місяць і «вкладено / в обороті». Окремий модуль, як vinted.js; в index.html лише <script src="money.js">.
    Дані: Telegram CloudStorage через спільний store (localStorage поза Telegram).
    Ключі: "m_idx" — JSON-масив id записів; "m_<id>" — JSON запису; "mp_<id>" — мініатюра фото (data:URL до ~3,5 КБ,
@@ -145,14 +145,13 @@
     return t;
   }
 
-  /* перемикач: кнопка в рядку режимів (створює vinted.js; якщо його немає — свій рядок) */
+  /* своєї кнопки в рядку режимів немає: екран відкриває gm.js через window.openPurchases */
   let modes=document.querySelector(".modes");
   const wrap=document.querySelector(".wrap");
   if(!modes){modes=el("div","modes");wrap.parentNode.insertBefore(modes,wrap)}
-  const bM=el("button","mode","Облік");bM.type="button";modes.append(bM);
   const mwrap=el("div","wrap");mwrap.id="money";mwrap.hidden=true;wrap.parentNode.insertBefore(mwrap,wrap.nextSibling);
   const sheet=el("div","msheet");sheet.hidden=true;document.body.append(sheet);
-  const others=[...modes.querySelectorAll("button.mode")].filter(b=>b!==bM);
+  const others=[...modes.querySelectorAll("button.mode")];
   let wasQueue=null;
   function enter(){
     if(!mwrap.hidden)return;
@@ -160,16 +159,13 @@
     wasQueue=oq?oq.hidden:true;
     wrap.hidden=true;const vw=$("vinted");if(vw)vw.hidden=true;
     if(oq)oq.hidden=true;if(vq)vq.hidden=true;
-    others.forEach(b=>b.classList.remove("on"));bM.classList.add("on");
+    others.forEach(b=>b.classList.remove("on"));
     mwrap.hidden=false;if(!loaded||window.gmDirty){window.gmDirty=false;load()}else render();
   }
-  bM.onclick=enter;
-  /* відкрити одразу «Гроші»: ?tab=money (кнопка в чаті бота) або t.me/<бот>?startapp=money */
-  const sp=(typeof tg!=="undefined"&&tg&&tg.initDataUnsafe&&tg.initDataUnsafe.start_param)||"";
-  if(new URLSearchParams(location.search).get("tab")==="money"||sp==="money")setTimeout(enter,0);
+  window.openPurchases=enter;
   others.forEach((b,i)=>b.addEventListener("click",()=>{
     if(mwrap.hidden)return;
-    mwrap.hidden=true;bM.classList.remove("on");closeSheet();
+    mwrap.hidden=true;closeSheet();
     const oq=$("queue");
     /* vinted.js (mode) сам показує/ховає свої блоки; нам лишається повернути чергу OLX */
     if(oq){if(i===0)oq.hidden=wasQueue;else oq.dataset.was=String(wasQueue)}
@@ -330,7 +326,7 @@
 
   function render(){
     if(mwrap.hidden)return;
-    mwrap.replaceChildren();
+    mwrap.replaceChildren(btn("‹ Гроші","g mback",()=>window.openMoney&&window.openMoney()));
     /* місяць ‹ › і налаштування */
     const [yy,mm]=month.split("-").map(Number);
     const shift=d=>{const x=new Date(yy,mm-1+d,1);month=x.getFullYear()+"-"+String(x.getMonth()+1).padStart(2,"0");render()};
@@ -409,6 +405,7 @@
   css.textContent=`
 #money{padding-bottom:30px}
 #money .btn,.msheet .btn{min-height:42px}
+.mback{flex:none;margin-bottom:10px;padding:8px 14px}
 .mnav{display:flex;gap:6px;align-items:center;margin:2px 0 10px}.mnav .btn{flex:none;width:42px;padding:0;font-size:18px}
 .mmon{flex:1;text-align:center;font-weight:800;font-size:16px;text-transform:capitalize}
 .mhero{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-bottom:10px}

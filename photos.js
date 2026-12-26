@@ -17,6 +17,7 @@
   const css=document.createElement("style");
   css.textContent=`.pcard{grid-column:1/-1}.pcard .gal img{cursor:pointer}
 .pcard .pt{position:relative;flex:none}.pcard .pt span{position:absolute;left:4px;bottom:4px;font-size:10px;font-weight:700;padding:2px 6px;border-radius:999px;background:rgba(0,0,0,.65);color:#fff}
+.pcard .pz{position:absolute;right:4px;top:4px;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;font-size:17px;cursor:pointer}
 .pcard .pt.o span{background:var(--st-wait);color:#000}.pcard .act{flex-wrap:wrap}.pcard .act .btn{flex:1 1 40%}
 .pcard[data-s="cancel"]{opacity:.6}
 body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:none!important}.phint{font-size:12px;color:var(--muted);margin:-4px 0 10px}`;
@@ -87,7 +88,8 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
     const gal=el("div","gal");
     it.photos.forEach((p,i)=>{const ch=choice(it,i),t=el("div","pt"+(ch==="o"?" o":""));
       const im=new Image();im.loading="lazy";im.alt="";im.src=urlOf(it,i);im.onclick=()=>toggle(it,i);
-      t.append(im,el("span",null,p.keep?"оригінал · "+p.keep:ch==="o"?"оригінал":ENG[p.engine]||"оброблене"));gal.append(t)});
+      const z=el("button","pz","⤢");z.type="button";z.setAttribute("aria-label","На весь екран");z.onclick=()=>viewer(it.photos.map((_,k)=>urlOf(it,k)),i);
+      t.append(im,z,el("span",null,p.keep?"оригінал · "+p.keep:ch==="o"?"оригінал":ENG[p.engine]||"оброблене"));gal.append(t)});
     const b=el("div","b");
     const title=(it.olx&&it.olx.title)||it.caption||"Без підпису";
     b.append(el("div","t",title));
@@ -123,7 +125,7 @@ body.photos-on>.wrap:not(#photos),body.photos-on>.queue:not(#pqueue){display:non
     const cnt=k=>pitems.filter(i=>(i.ps||"none")===k).length;
     const ch=$("pchips");ch.replaceChildren();
     for(const [k,n] of F){const x=el("button","chip");x.type="button";x.setAttribute("aria-pressed",String(pf===k));x.append(n+" ",el("b",null,String(cnt(k))));x.onclick=()=>{pf=k;prender()};ch.append(x)}
-    $("pinfo").textContent="Чергу для Vinted ставить кнопка «В чернетку» в чаті бота. Тап по фото — оброблене ↔ оригінал. «🖼 Замінити фон» — бот поставить ваш фон (/fon) на перше фото й надішле його в чат; тут воно оновиться за хвилину. Оновлено: "+(updated||"—")+". Фото видаляються з GitHub через 21 день або кнопкою «Видалити» в чаті бота.";
+    $("pinfo").textContent="Чергу для Vinted ставить кнопка «В чернетку» в чаті бота. Тап по фото — оброблене ↔ оригінал, ⤢ — на весь екран. «🖼 Замінити фон» — бот поставить ваш фон (/fon) на перше фото й надішле його в чат; тут воно оновиться за хвилину. Оновлено: "+(updated||"—")+". Фото видаляються з GitHub через 21 день або кнопкою «Видалити» в чаті бота.";
     const list=pitems.filter(i=>(i.ps||"none")===pf);
     $("pgrid").replaceChildren(...(list.length?list.map(card):[el("div","empty",pf==="none"?"Надішліть фото речі боту — вона з'явиться тут":"Нічого немає")]));
     const n=cnt("q");pq.hidden=!n;pq.firstChild.textContent="Фото в черзі на чернетку: "+n;

@@ -7,6 +7,7 @@
 <title>OLX → Vinted</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="rules.js"></script>
+<script src="gallery.js"></script>
 <style>
 :root{
   /* Темна тема з фіолетовим акцентом (тема Telegram не перекриває) */
@@ -324,6 +325,7 @@ function calcBox(it){
    ["Разом",E(c.totalEur)]]
   .forEach(([a,b])=>{const tr=h("tr");tr.append(h("td",null,a),h("td",null,b));t.append(tr)});
   d.append(t);return d}
+const photosOf=it=>(it.photos&&it.photos.length?it.photos:[it.photo]).filter(Boolean);
 function photoPack(it){
   const pk=h("div","pack");
   const br=BRANDS.find(x=>x.id===brandOf(it)),ct=CATS.find(x=>x.id===catOf(it));
@@ -331,10 +333,10 @@ function photoPack(it){
   const tags=[...HASHTAGS_COMMON,...HASHTAGS_STYLE,...(br?["#"+br.name.replace(/\W/g,"")]:[]),...(sz?["#Taglia"+sz]:[])];
   const tagStr=[...new Set(tags)].slice(0,14).join(" ");
   const title=[br&&br.name,ct&&ct.name,sz&&"taglia "+sz].filter(Boolean).join(" · ");
-  const photos=(it.photos&&it.photos.length?it.photos:[it.photo]).filter(Boolean);
+  const photos=photosOf(it);
   const gal=h("div","gal");
   photos.forEach((u,i)=>{const im=new Image();im.referrerPolicy="no-referrer";im.alt="";im.loading="lazy";im.src=u;im.onerror=()=>im.remove();
-    const a=h("a",null,"");a.href=u;a.target="_blank";a.rel="noopener";a.download=it.id+"_"+(i+1)+".jpg";a.append(im);gal.append(a)});
+    const a=h("a",null,"");a.href=u;a.target="_blank";a.rel="noopener";a.download=it.id+"_"+(i+1)+".jpg";a.onclick=e=>{e.preventDefault();viewer(photos,i)};a.append(im);gal.append(a)});
   const ta=h("textarea",null,"");ta.rows=7;ta.value=descStore(it.id);ta.placeholder="Опис італійською: натисніть «Написати опис»";
   ta.oninput=()=>descSave(it.id,ta.value);
   const info=h("div","since","");
@@ -471,7 +473,7 @@ function card(it){
   const s=it.status||"new",[lbl,c]=isArch(it)?ST.archive:(ST[s]||ST.new);
   const el=h("div","card");el.dataset.s=isArch(it)?"archive":s;el.style.setProperty("--c",c);
   const ph=h("div","ph",(it.title||"?").charAt(0).toUpperCase());
-  if(it.photo){const im=new Image();im.loading="lazy";im.referrerPolicy="no-referrer";im.alt="";im.src=it.photo;im.onerror=()=>im.remove();ph.append(im)}
+  gallery(ph,photosOf(it),it.id);
   const p=h("span","pill",lbl);ph.append(p);el.append(ph);
   const b=h("div","b");
   b.append(h("div","price",it.price?it.price.toLocaleString("uk-UA")+" ₴":"—"),h("div","t",it.title));
@@ -561,6 +563,7 @@ function queueHowto(phone,url){
 $("qsend").onclick=sendQueue;
 
 function render(){
+  document.body.dataset.f=sf;
   /* Нові оголошення, зняті з OLX або старші за 30 днів, ховаємо самі. З чим ви вже працюєте — лишається. */
   const live=items.filter(i=>i.status!=="deleted"&&!((i.status||"new")==="new"&&stale(i)));
   /* Нові оголошення показуємо лише ті, що підходять під правила бренду. Те, з чим ви вже працювали, — завжди. */

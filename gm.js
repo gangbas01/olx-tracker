@@ -22,6 +22,8 @@ const svg=d=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>
 const link=document.createElement("link");link.rel="stylesheet";link.href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap";document.head.append(link);
 document.head.append(el("style",null,`body.crm-on{--bg:#eef1f6;--surface:#fff;--fg:#152133;--line:#dfe5ee;--accent:#2b55d9;--accent-fg:#fff;--muted:#596880;color-scheme:light}body.crm-on .queue{display:none!important}
 body.crm-on.crm-dark{--bg:#0d131b;--surface:#18212d;--fg:#e8eef7;--line:#2a3646;--accent:#8aa6ff;--accent-fg:#0d131b;--muted:#98a8be;color-scheme:dark}
+/* знахідки — лише над «Усі» й «Нові», щоб не відсували ваші списки */
+body:not([data-f=all]):not([data-f=new]) #findsbox{display:none}
 .buy{flex:none;width:100%;margin-top:5px}.bought{font-size:13px;font-weight:700;color:var(--st-yes);margin-top:auto}.bought button{border:0;background:none;color:var(--muted);text-decoration:underline;font:inherit;font-weight:400;cursor:pointer;margin-left:6px}
 .qmodal input.bp{font-size:30px;font-weight:800;text-align:center;margin:4px 0 8px}.qmodal .out{font-weight:800;color:var(--st-yes);margin:12px 0}.qmodal .out.neg{color:var(--st-no)}.qmodal>div>.btn{width:100%;padding:13px}`));
 const modes=document.querySelector(".modes"),wrap=document.querySelector(".wrap");
@@ -32,27 +34,29 @@ const main=root.querySelector(".in"),nav=root.querySelector("nav"),dlg=root.quer
 let page="home",all=false,theme="";let sv=[];try{sv=JSON.parse(localStorage.getItem("proba_sent")||"[]")}catch(e){}
 const sent=new Set(sv),keepSent=()=>{try{localStorage.setItem("proba_sent",JSON.stringify([...sent]))}catch(e){}};
 function look(){host.dataset.theme="dark";host.style.colorScheme="dark";document.body.classList.add("crm-dark")}
-const tag=s=>`<button type="button" class="tag" data-sale="${s.id}"><span class="pic"><img src="${esc(s.img)}" alt=""></span><span class="txt"><b>${esc(s.name)}</b><span class="pr">${uah(s.sale)}</span><span class="mut">€${s.eur}${s.known?" · закупка "+uah(s.buy):""}</span><span class="m ${s.profit<0?"bad":"good"}">${s.known?(s.profit<0?"":"+")+uah(s.profit)+" · маржа "+Math.round(s.profit/s.sale*100)+"%":"впишіть ціну"}</span></span></button>`;
+const tag=s=>`<button type="button" class="tag" data-sale="${s.id}"><span class="pic">${s.img?`<img src="${esc(s.img)}" alt="">`:svg(IC.buy)}</span><span class="txt"><b>${esc(s.name)}</b><span class="pr">${uah(s.sale)}</span><span class="mut">€${s.eur}${s.known?" · закупка "+uah(s.buy):""}</span><span class="m ${s.profit<0?"bad":"good"}">${s.known?(s.profit<0?"":"+")+uah(s.profit)+" · маржа "+Math.round(s.profit/s.sale*100)+"%":"впишіть ціну"}</span></span></button>`;
 const rack=(t,a)=>a.length?`<h2>${t}: ${a.length}</h2><div class="rack">${a.map(tag).join("")}</div>`:"";
-function byMonth(){return`<div class="panel"><h2>Прибуток по місяцях</h2><ul>${months().reverse().map(m=>{const a=S.filter(s=>s.paid&&s.known&&s.date.startsWith(m)),p=sum(a,s=>s.profit)-adOf(m);return`<li><button type="button" data-month="${m}"><span style="flex:1;text-align:start">${mName(m)}<small>продажів із грошима: ${a.length}, виручка ${uah(sum(a,s=>s.sale))}</small></span><b class="${p<0?"bad":"good"}">${p<0?"":"+"}${uah(p)}</b></button></li>`}).join("")}</ul></div>`}
-function ask(){const u=S.filter(s=>!s.known);return u.length?`<div class="panel"><h2>Впишіть ціну: ${u.length}</h2><ul>${u.map(s=>`<li><div class="li2"><img class="ph" src="${esc(s.img)}" alt=""><span class="t"><b>${esc(s.name)}</b><small class="mut">продано за €${s.eur}</small></span><input data-price="${esc(s.key)}" inputmode="decimal" aria-label="Ціна покупки, ₴" placeholder="₴" style="width:84px"><button class="go" data-saveprice="${esc(s.key)}">OK</button></div></li>`).join("")}</ul></div>`:""}
+function byMonth(){return`<div class="panel"><h2>Прибуток по місяцях</h2><ul>${months().reverse().map(m=>{const a=S.filter(s=>s.paid&&s.known&&(s.date||"").startsWith(m)),p=sum(a,s=>s.profit)-adOf(m);return`<li><button type="button" data-month="${m}"><span style="flex:1;text-align:start">${mName(m)}<small>продажів із грошима: ${a.length}, виручка ${uah(sum(a,s=>s.sale))}</small></span><b class="${p<0?"bad":"good"}">${p<0?"":"+"}${uah(p)}</b></button></li>`}).join("")}</ul></div>`}
+function ask(){const u=S.filter(s=>!s.known);return u.length?`<div class="panel"><h2>Впишіть ціну: ${u.length}</h2><ul>${u.map(s=>`<li><div class="li2">${s.img?`<img class="ph" src="${esc(s.img)}" alt="">`:""}<span class="t"><b>${esc(s.name)}</b><small class="mut">продано за €${s.eur}</small></span><input data-price="${esc(s.key)}" inputmode="decimal" aria-label="Ціна покупки, ₴" placeholder="₴" style="width:84px"><button class="go" data-saveprice="${esc(s.key)}">OK</button></div></li>`).join("")}</ul></div>`:""}
 function head(t){const d=new Date(),h=d.getHours();return`<div class="row" style="padding-top:14px"><div><h1>${t}</h1><span class="mut">${(h<5?"Доброї ночі":h<12?"Доброго ранку":h<18?"Добрий день":"Добрий вечір")+", "+d.toLocaleDateString("uk-UA",{weekday:"long",day:"numeric",month:"long"})}</span></div></div>`}
 const importBox=()=>`<div class="panel"><h2>Завантажте свої дані</h2><p class="mut">Виберіть файл gm-data.json. Він збережеться тільки у вашому Telegram.</p><button class="go" data-import>Вибрати файл</button></div>`;
+/* купівлі з кнопки «Купив» і від бота (/vaga) — екран money.js */
+const purch=()=>nBuy?`<div class="row" style="margin-top:14px"><button data-purch>Куплені речі: ${nBuy} ›</button></div>`:"";
 const V={
-home(){if(!S.length)return head("Гроші")+importBox();const all_=months();if(!all_.includes(month))month=all_[all_.length-1];
-const inM=S.filter(s=>(s.date||"").startsWith(month)),paid=inM.filter(s=>s.paid),wait=S.filter(s=>!s.paid&&s.date.startsWith(month)),list=(all?inM:paid).filter(s=>s.known),rev=sum(list,s=>s.sale),gross=sum(list,s=>s.profit),send=S.filter(s=>s.status==="paid"&&!sent.has(s.key));
+home(){if(!S.length)return head("Гроші")+purch()+importBox();const all_=months();if(!all_.includes(month))month=all_[all_.length-1];
+const inM=S.filter(s=>(s.date||"").startsWith(month)),paid=inM.filter(s=>s.paid),wait=S.filter(s=>!s.paid&&(s.date||"").startsWith(month)),list=(all?inM:paid).filter(s=>s.known),rev=sum(list,s=>s.sale),gross=sum(list,s=>s.profit),send=S.filter(s=>s.status==="paid"&&!sent.has(s.key));
 return head("Гроші")+`<div class="row" style="margin:12px 0 0">${all_.map(m=>`<button data-month="${m}" class="${m===month?"on":""}">${mName(m)}</button>`).join("")}</div>`+ask()+`<div class="row" style="margin:12px 0"><button data-all="0" class="${all?"":"on"}">Гроші прийшли</button><button data-all="1" class="${all?"on":""}">Разом з дорогою</button></div>
 <div class="money"><div><span>Чистий прибуток</span><strong>${uah(gross-adOf(month))}</strong><small>продажів: ${list.length}</small></div><div><span>Виручка</span><strong>${uah(rev)}</strong></div><div><span>Маржинальність</span><strong>${rev?Math.round(gross/rev*100):0}%</strong><small>після доставок</small></div><div><span>Ще прийде</span><strong>${uah(sum(wait.filter(s=>s.known),s=>s.profit))}</strong><small>прибуток у дорозі</small></div></div>
 <div class="panel"><h2>Vinted</h2><div class="kp" style="margin-top:0"><div><span>Доступно</span><strong>€${String(META.available).replace(".",",")}</strong></div><div><span>В дорозі</span><strong>€${String(META.pending).replace(".",",")}</strong></div></div></div>`
 +(send.length?`<h2>Відправити покупцям: ${send.length}</h2><div class="rack">${send.map(s=>`<div class="sendwrap">${tag(s)}<button class="go" data-sent="${esc(s.key)}">Відправив</button></div>`).join("")}</div>`:"")
-+rack("Гроші прийшли",paid)+rack("Чекаємо гроші",wait)+byMonth()+`<div class="row" style="margin-top:14px"><button data-import>Оновити дані з файлу</button></div>`},
-sales(){if(!S.length)return head("Продажі")+importBox();return head("Продажі")+`<div class="panel"><ul>${[...S].sort((a,b)=>b.profit-a.profit).map(s=>`<li><button type="button" data-sale="${s.id}"><img class="ph" src="${esc(s.img)}" alt=""><span style="flex:1;text-align:start">${esc(s.name)}<small>${STN[s.status]} · ${uah(s.sale)}</small></span><b class="${s.profit<0?"bad":"good"}">${s.known?(s.profit<0?"":"+")+uah(s.profit):"ціна?"}</b></button></li>`).join("")}</ul></div>`},
++purch()+rack("Гроші прийшли",paid)+rack("Чекаємо гроші",wait)+byMonth()+`<div class="row" style="margin-top:14px"><button data-import>Оновити дані з файлу</button></div>`},
+sales(){if(!S.length)return head("Продажі")+importBox();return head("Продажі")+`<div class="panel"><ul>${[...S].sort((a,b)=>b.profit-a.profit).map(s=>`<li><button type="button" data-sale="${s.id}">${s.img?`<img class="ph" src="${esc(s.img)}" alt="">`:""}<span style="flex:1;text-align:start">${esc(s.name)}<small>${STN[s.status]} · ${uah(s.sale)}</small></span><b class="${s.profit<0?"bad":"good"}">${s.known?(s.profit<0?"":"+")+uah(s.profit):"ціна?"}</b></button></li>`).join("")}</ul></div>`},
 buy(){let h=head("Що купувати");if(!S.length)return h+importBox();
   h+=`<p class="mut" style="margin-top:12px">За вашими продажами. Зверху те, що принесло найбільше.</p>`;
   const g={};S.filter(s=>s.real).forEach(s=>(g[s.brand+"|"+s.cat]||=[]).push(s));const empty=[];
   Object.values(g).map(a=>{const s=a[0],eur=sum(a,x=>x.eur)/a.length;return{s,n:a.length,eur,avg:sum(a,x=>x.profit)/a.length,max:maxBuyUah(eur,s.cat,s.w)+PRICE_CFG.npUah-(s.cat==="shoes"?185:110)}}).sort((a,b)=>b.avg-a.avg).forEach(r=>{
     const found=r.max>0&&r.s.cat?lots(r.s.brand,r.s.cat,r.max):[];const fs=FINDS.filter(f=>f.g===r.s.brand+"|"+r.s.cat&&/^https:/.test(f.url)).map(f=>({...f,p:r.eur*R-f.price-(f.src==="Shafa"?0:r.s.cat==="shoes"?185:110)-((r.s.w||400)+150)/1000*11.5*R})).filter(f=>f.p>=400).sort((a,b)=>b.p-a.p).slice(0,3);if(!found.length&&!fs.length){if(r.avg>0)empty.push(r.s.brand+(CATN[r.s.cat]?" ("+CATN[r.s.cat]+")":""));return}
-    h+=`<div class="panel"><div class="rh"><img src="${esc(r.s.img)}" alt="Ваш продаж"><div><h3>${esc(r.s.brand)}${CATN[r.s.cat]?", "+CATN[r.s.cat]:""}</h3><span class="good"><b>+${uah(r.avg)}</b> з речі</span><div class="mut">продано ${r.n}${r.max>0&&r.s.cat?", на OLX купуйте до "+uah(r.max):""}</div></div></div><ul>${fs.map(f=>`<li><div class="li2"><span class="ph">${esc(f.src[0])}</span><span class="t"><b>${uah(f.price)}</b><small><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.src)}: ${esc(f.title)} ↗</a></small></span><b class="good">+${uah(f.p)}</b></div></li>`).join("")}${found.map(i=>`<li><div class="li2">${pic(i)}<span class="t"><b>${uah(i.price)}</b><small><a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.title.slice(0,46))} ↗</a></small></span><button class="go" data-write="${esc(i.id)}">Написати</button></div></li>`).join("")}</ul></div>`});
+    h+=`<div class="panel"><div class="rh">${r.s.img?`<img src="${esc(r.s.img)}" alt="Ваш продаж">`:""}<div><h3>${esc(r.s.brand)}${CATN[r.s.cat]?", "+CATN[r.s.cat]:""}</h3><span class="good"><b>+${uah(r.avg)}</b> з речі</span><div class="mut">продано ${r.n}${r.max>0&&r.s.cat?", на OLX купуйте до "+uah(r.max):""}</div></div></div><ul>${fs.map(f=>`<li><div class="li2"><span class="ph">${esc(f.src[0])}</span><span class="t"><b>${uah(f.price)}</b><small><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.src)}: ${esc(f.title)} ↗</a></small></span><b class="good">+${uah(f.p)}</b></div></li>`).join("")}${found.map(i=>`<li><div class="li2">${pic(i)}<span class="t"><b>${uah(i.price)}</b><small><a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.title.slice(0,46))} ↗</a></small></span><button class="go" data-write="${esc(i.id)}">Написати</button></div></li>`).join("")}</ul></div>`});
   if(empty.length)h+=`<p class="mut" style="margin-top:12px">Зараз немає вигідних оголошень: ${esc(empty.join(", "))}.</p>`;return h}};
 const pic=i=>`<span class="ph">${esc((i.title||"?").charAt(0).toUpperCase())}</span>`;
 function lots(brand,cat,max){const id=brandByTitle(brand);if(!id)return[];
@@ -60,16 +64,22 @@ function lots(brand,cat,max){const id=brandByTitle(brand);if(!id)return[];
     .sort((a,b)=>String(b.added||"").localeCompare(String(a.added||""))||a.price-b.price).filter((x,n,a)=>a.findIndex(y=>y.title===x.title)===n).slice(0,3)}
 function draw(){look();main.innerHTML=V[page]();nav.innerHTML=[["home","Огляд"],["sales","Продажі"],["buy","Купувати"]].map(([k,t])=>`<button type="button" data-page="${k}" ${page===k?'aria-current="page"':""}>${svg(IC[k])}<span>${t}</span></button>`).join("");
   main.style.paddingBottom="100px"}
-function sheet(s){if(!s.known){page="home";draw();return}dlg.innerHTML=`<div class="row"><h3>${esc(s.name)}</h3><span class="sp"></span><button data-close>Закрити</button></div><img src="${s.img}" alt="" style="display:block;width:180px;height:180px;object-fit:cover;border-radius:16px;margin:14px auto"><div class="money" style="grid-template-columns:1fr 1fr"><div><span>Прибуток</span><strong>${uah(s.profit)}</strong></div><div><span>Маржа</span><strong>${Math.round(s.profit/s.sale*100)}%</strong></div></div><div class="dl"><span>Продаж €${s.eur}</span><span>${uah(s.sale)}</span><span>Покупка</span><span>−${uah(s.buy)}</span><span>Доставка до вас</span><span>−${uah(s.np)}</span><span>В Італію, ${String(s.w/1000).replace(".",",")} кг</span><span>−${uah(s.ship)}</span></div>`;dlg.showModal()}
-root.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;
+function sheet(s){if(!s.known){page="home";draw();return}dlg.innerHTML=`<div class="row"><h3>${esc(s.name)}</h3><span class="sp"></span><button data-close>Закрити</button></div>${s.img?`<img src="${esc(s.img)}" alt="" style="display:block;width:180px;height:180px;object-fit:cover;border-radius:16px;margin:14px auto">`:""}<div class="money" style="grid-template-columns:1fr 1fr"><div><span>Прибуток</span><strong>${uah(s.profit)}</strong></div><div><span>Маржа</span><strong>${Math.round(s.profit/s.sale*100)}%</strong></div></div><div class="dl"><span>Продаж €${s.eur}</span><span>${uah(s.sale)}</span><span>Покупка</span><span>−${uah(s.buy)}</span><span>Доставка до вас</span><span>−${uah(s.np)}</span><span>В Італію, ${String(s.w/1000).replace(".",",")} кг</span><span>−${uah(s.ship)}</span></div>`;dlg.showModal()}
+root.addEventListener("click",e=>{const l=e.target.closest("a[target]");if(l)return openOut({preventDefault:()=>e.preventDefault(),currentTarget:l});const b=e.target.closest("button");if(!b)return;const d=b.dataset;
   if(d.sale!=null)return sheet(S[+d.sale]);if("close"in d)return dlg.close();
-  if(d.page){page=d.page;scrollTo(0,0)}else if(d.month){month=d.month;page="home"}else if(d.saveprice){const i=main.querySelector(`[data-price="${CSS.escape(d.saveprice)}"]`),v=parseFloat(i.value.replace(/\s/g,"").replace(",","."));if(!(v>0))return toast("Впишіть ціну");const x=ROWS.find(r=>r.id===d.saveprice);x.buy=v;persist().then(()=>{build();draw();finds();toast("Ціну збережено")});return}else if("import"in d){pick();return}else if(d.all!=null)all=d.all==="1";
+  if(d.page){page=d.page;scrollTo(0,0)}else if(d.month){month=d.month;page="home"}else if(d.saveprice){const i=main.querySelector(`[data-price="${CSS.escape(d.saveprice)}"]`),v=parseFloat(i.value.replace(/\s/g,"").replace(",","."));if(!(v>0))return toast("Впишіть ціну");const x=ROWS.find(r=>r.id===d.saveprice);x.buy=v;persist().then(()=>{build();draw();finds();toast("Ціну збережено")});return}else if("import"in d){pick();return}else if("purch"in d)return purchases();else if(d.all!=null)all=d.all==="1";
   else if(d.sent!=null){const id=d.sent;sent.add(id);keepSent();toast("Позначено",()=>{sent.delete(id);keepSent();draw()})}
   else if(d.write){const it=items.find(i=>String(i.id)===d.write);setS(it,"q1");toast("Додано в чергу трекера",()=>{setS(it,"new");draw()})}draw()});
 const off=()=>{host.hidden=true;bM.classList.remove("on");document.body.classList.remove("crm-on","crm-dark")};
 modes.addEventListener("click",e=>{const b=e.target.closest("button.mode");if(b&&b!==bM&&e.isTrusted)off()},true);
 bM.onclick=()=>{const o=[...modes.querySelectorAll("button.mode")].find(b=>b.textContent==="OLX");if(o)o.click();
-  [...modes.querySelectorAll("button.mode")].forEach(b=>b.classList.toggle("on",b===bM));wrap.hidden=true;host.hidden=false;document.body.classList.add("crm-on");draw()};
+  [...modes.querySelectorAll("button.mode")].forEach(b=>b.classList.toggle("on",b===bM));wrap.hidden=true;host.hidden=false;document.body.classList.add("crm-on");draw();
+  const n=nBuy;loadBought().then(()=>{if(n!==nBuy){if(!host.hidden)draw();render();finds()}})}; /* могли додати або видалити купівлю */
+
+window.openMoney=()=>bM.onclick();
+function purchases(){off();openPurchases();bM.classList.add("on");scrollTo(0,0)}
+/* відкрити одразу «Куплені речі»: ?tab=money (кнопка в чаті бота після /vaga) або t.me/<бот>?startapp=money */
+if(new URLSearchParams(location.search).get("tab")==="money"||(tg&&tg.initDataUnsafe&&tg.initDataUnsafe.start_param)==="money")setTimeout(purchases,0);
 
 /* дані у CloudStorage: значення до 4096 символів, тому JSON ріжемо на частини */
 async function persist(){const t=JSON.stringify({list:ROWS,meta:META}),n=Math.ceil(t.length/3500);
@@ -85,9 +95,9 @@ function pick(){const f=el("input");f.type="file";f.accept=".json,application/js
     for(const [pid,u] of Object.entries(d.images||{})){if(u.startsWith("data:image/")&&u.length<4000){IMG[pid]=u;await store.set("gm_i_"+pid,u)}}
     build();draw();finds();toast("Дані завантажено")}catch(e){toast("Цей файл не підходить")}};f.click()}
 
-/* «Купив»: запис у вкладку «Облік» (money.js), фото беремо з оголошення */
-const bought=new Set();
-async function loadBought(){try{const ix=JSON.parse((await store.getAll(["m_idx"])).m_idx||"[]"),v=await store.getAll(ix.map(i=>"m_"+i));
+/* «Купив»: запис у «Гроші» → «Куплені речі» (money.js), фото беремо з оголошення */
+const bought=new Set();let nBuy=0;
+async function loadBought(){try{const ix=JSON.parse((await store.getAll(["m_idx"])).m_idx||"[]"),v=await store.getAll(ix.map(i=>"m_"+i));bought.clear();nBuy=ix.length;
     ix.forEach(i=>{try{const o=JSON.parse(v["m_"+i]);if(o.oid)bought.add(o.oid)}catch(e){}})}catch(e){}}
 function buyForm(it){const m=el("div","qmodal"),c=el("div");m.append(c);m.onclick=e=>{if(e.target===m)m.remove()};
   const inp=el("input","bp");inp.type="text";inp.inputMode="decimal";inp.value=it.price||"";inp.setAttribute("aria-label","Ціна покупки, ₴");
@@ -95,13 +105,17 @@ function buyForm(it){const m=el("div","qmodal"),c=el("div");m.append(c);m.onclic
   const save=async()=>{const price=parseFloat(inp.value.replace(/\s/g,"").replace(",","."));if(!(price>0))return toast("Впишіть ціну покупки");ok.disabled=true;
     try{const id="x"+Date.now().toString(36),cur=JSON.parse((await store.getAll(["m_idx"])).m_idx||"[]");
       await store.set("m_"+id,JSON.stringify({id,t:it.title,b:price,d:it.src==="Shafa"?0:catOf(it)==="shoes"?185:110,o:"",w:"",ws:"",s:"",p:"",f:0,st:"bought",bd:Date.now(),sd:0,img:it.photo||"",oid:it.id}));
-      await store.set("m_idx",JSON.stringify([...cur,id]));bought.add(it.id);window.gmDirty=true;m.remove();render();finds();toast("Записано в «Облік»")}catch(e){ok.disabled=false;toast("Не вдалося зберегти")}};
+      await store.set("m_idx",JSON.stringify([...cur,id]));bought.add(it.id);nBuy++;window.gmDirty=true;m.remove();render();finds();toast("Записано: Гроші → Куплені речі")}catch(e){ok.disabled=false;toast("Не вдалося зберегти")}};
   ok.onclick=save;inp.onkeydown=e=>{if(e.key==="Enter")save()};
   c.append(el("h3",null,"Купив за, ₴"),el("p",null,it.title),inp,ok);document.body.append(m);inp.select()}
 const buyBtn=it=>{if(bought.has(it.id))return el("div","bought","✓ Куплено");const k=el("button","btn y buy","Купив");k.type="button";k.onclick=()=>buyForm(it);return k};
 const card0=window.card;
 window.card=function(it){const c=card0(it);c.querySelector(".b").append(buyBtn(it));return c};
 
+/* знахідка з OLX часто вже є в трекері — тоді показуємо всі її фото, а не одне */
+const findPhotos=f=>{const id=(/-(ID\w+)\.html/.exec(f.url)||[])[1],it=id&&items.find(i=>i.id===id);return it&&it.photos&&it.photos.length?it.photos:[f.photo]};
+/* у Telegram посилання відкриваємо через openLink; Shafa — через go.html, інакше її застосунок на iPhone губить адресу */
+function openOut(e){if(!tg||!tg.openLink)return;e.preventDefault();const u=e.currentTarget.href;tg.openLink(/shafa\.ua/.test(u)?viaGo(u):u)}
 let allF=false,openF=true;
 const fbox=el("details");fbox.id="findsbox";fbox.open=true;fbox.style.cssText="margin:10px 0";fbox.addEventListener("toggle",()=>openF=fbox.open);
 function finds(){const g={};S.filter(s=>s.real).forEach(s=>(g[s.brand+"|"+s.cat]||=[]).push(s));
@@ -111,10 +125,10 @@ function finds(){const g={};S.filter(s=>s.real).forEach(s=>(g[s.brand+"|"+s.cat]
   fbox.hidden=!L.length;fbox.textContent="";const sm=el("summary",null,"Знахідки за вашими продажами: "+L.length);sm.style.cssText="font-weight:700;padding:8px 0;cursor:pointer";
   const box=el("div","grid");
   (allF?L:L.slice(0,4)).forEach(f=>{const c=el("div","card");c.style.setProperty("--c","var(--st-yes)");
-    const ph=el("div","ph",f.sold.charAt(0));if(/^https:/.test(f.photo||"")){const im=new Image();im.loading="lazy";im.referrerPolicy="no-referrer";im.alt="";im.src=f.photo;im.onerror=()=>im.remove();ph.append(im)}ph.append(el("span","pill",f.src));
+    const ph=el("div","ph",f.sold.charAt(0));if(/^https:/.test(f.photo||""))gallery(ph,findPhotos(f),"f_"+f.url);ph.append(el("span","pill",f.src));
     const b=el("div","b");b.append(el("div","price",f.price.toLocaleString("uk-UA")+" ₴"),el("div","t",f.title),el("div","tags",f.sold));
     const pr=g[f.g]?el("div","bought","Можливий прибуток +"+uah(f.p)):el("span");
-    const act=el("div","act"),a=el("a","btn","Відкрити на "+f.src+" ↗");a.href=f.url;a.target="_blank";a.rel="noopener";a.style.cssText="text-align:center;text-decoration:none";act.append(a);
+    const act=el("div","act"),a=el("a","btn","Відкрити на "+f.src+" ↗");a.href=f.url;a.target="_blank";a.rel="noopener";a.onclick=openOut;a.style.cssText="text-align:center;text-decoration:none;white-space:normal;font-size:13px;font-weight:700";act.append(a);
     b.append(pr,act,buyBtn({id:f.url,title:f.title,price:f.price,photo:f.photo,src:f.src}));c.append(ph,b);box.append(c)});
   fbox.append(sm,box);
   if(L.length>4){const m=el("button","btn g",allF?"Згорнути":"Показати всі "+L.length);m.type="button";m.style.cssText="width:100%;margin-top:8px";m.onclick=()=>{allF=!allF;finds()};fbox.append(m)}
