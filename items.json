@@ -1,5 +1,46 @@
 [
  {
+  "id": "ID11Vvcr",
+  "title": "Термо куртка mammut",
+  "price": 900,
+  "url": "https://www.olx.ua/d/uk/obyavlenie/termo-kurtka-mammut-ID11Vvcr.html",
+  "brand": "mammut",
+  "size": "36 / S / 44",
+  "sizes": [
+   "S",
+   "36",
+   "44"
+  ],
+  "photos": [
+   "https://ireland.apollo.olxcdn.com/v1/files/n4vl8h977rvy2-UA/image;s=600x800",
+   "https://ireland.apollo.olxcdn.com/v1/files/yc143tkwx11j2-UA/image;s=600x800",
+   "https://ireland.apollo.olxcdn.com/v1/files/6v8otiwryvty2-UA/image;s=600x800",
+   "https://ireland.apollo.olxcdn.com/v1/files/tyhlb2an3w201-UA/image;s=600x800",
+   "https://ireland.apollo.olxcdn.com/v1/files/9hua54t4qbxh-UA/image;s=600x800"
+  ],
+  "photo": "https://ireland.apollo.olxcdn.com/v1/files/n4vl8h977rvy2-UA/image;s=600x800",
+  "city": "Глыбокая",
+  "created": "2026-12-26",
+  "added": "2026-12-26"
+ },
+ {
+  "id": "ID11WDnB",
+  "title": "Гамаші Rab Hispar Gaiter ASR-G24,мембрана eVent, розмір М",
+  "price": 1200,
+  "url": "https://www.olx.ua/d/uk/obyavlenie/gamash-rab-hispar-gaiter-asr-g24-membrana-event-rozmr-m-ID11WDnB.html",
+  "brand": "rab",
+  "photos": [
+   "https://ireland.apollo.olxcdn.com/v1/files/f2oc2372b18f2-UA/image;s=600x800",
+   "https://ireland.apollo.olxcdn.com/v1/files/nzhtylwb6uuk1-UA/image;s=600x800",
+   "https://ireland.apollo.olxcdn.com/v1/files/rqb9aku36qfm1-UA/image;s=600x800",
+   "https://ireland.apollo.olxcdn.com/v1/files/7t59t6a369le3-UA/image;s=600x800"
+  ],
+  "photo": "https://ireland.apollo.olxcdn.com/v1/files/f2oc2372b18f2-UA/image;s=600x800",
+  "city": "Черновцы",
+  "created": "2026-12-23",
+  "added": "2026-12-26"
+ },
+ {
   "id": "ID11Vqlg",
   "title": "Prada сумка прада месенжер прада нейлон сумка чоловіча prada gucci нова сумка",
   "price": 2550,
@@ -1114,7 +1155,8 @@
   "photo": "https://ireland.apollo.olxcdn.com/v1/files/6kgq2xzhjko51-UA/image;s=600x800",
   "city": "Коростень",
   "created": "2026-12-21",
-  "added": "2026-12-22"
+  "added": "2026-12-22",
+  "gone": "2026-12-26"
  },
  {
   "id": "ID11UXIp",
@@ -1630,7 +1672,8 @@
   "photo": "https://ireland.apollo.olxcdn.com/v1/files/5ojy4pl5ay4e1-UA/image;s=600x800",
   "city": "Борисполь",
   "created": "2026-12-20",
-  "added": "2026-12-21"
+  "added": "2026-12-21",
+  "gone": "2026-12-26"
  },
  {
   "id": "ID11UG5I",
@@ -2212,7 +2255,8 @@
   "photo": "https://ireland.apollo.olxcdn.com/v1/files/7pq9rcccao6y2-UA/image;s=600x800",
   "city": "Львов",
   "created": "2026-12-19",
-  "added": "2026-12-20"
+  "added": "2026-12-20",
+  "gone": "2026-12-26"
  },
  {
   "id": "ID11U9SH",
@@ -4259,7 +4303,8 @@
   "photo": "https://ireland.apollo.olxcdn.com/v1/files/39mzx6fz28862-UA/image;s=600x800",
   "city": "Шепетовка",
   "created": "2026-12-14",
-  "added": "2026-12-15"
+  "added": "2026-12-15",
+  "gone": "2026-12-26"
  },
  {
   "id": "ID11Gj5r",
@@ -4930,7 +4975,8 @@
   "photo": "https://ireland.apollo.olxcdn.com/v1/files/k16vib638j9c3-UA/image;s=600x800",
   "city": "Кременчуг",
   "created": "2026-12-13",
-  "added": "2026-12-13"
+  "added": "2026-12-13",
+  "gone": "2026-12-26"
  },
  {
   "id": "ID11RLrd",
@@ -5543,7 +5589,8 @@
   "photo": "https://ireland.apollo.olxcdn.com/v1/files/e9nh768l77s4-UA/image;s=600x800",
   "city": "Днепр",
   "created": "2026-12-11",
-  "added": "2026-12-12"
+  "added": "2026-12-12",
+  "gone": "2026-12-26"
  },
  {
   "id": "ID11Rgf0",
@@ -8467,7 +8514,8 @@
   "photo": "https://ireland.apollo.olxcdn.com/v1/files/wc49sak1mkq03-UA/image;s=600x800",
   "city": "Харьков",
   "created": "2026-12-08",
-  "added": "2026-12-08"
+  "added": "2026-12-08",
+  "gone": "2026-12-26"
  },
  {
   "id": "ID11PxaM",
@@ -18814,7 +18862,8 @@
    "https://ireland.apollo.olxcdn.com/v1/files/d1r1v2dbgpot3-UA/image;s=600x800",
    "https://ireland.apollo.olxcdn.com/v1/files/yzy2asymcxpd-UA/image;s=600x800",
    "https://ireland.apollo.olxcdn.com/v1/files/zbjgez4ftq4d2-UA/image;s=600x800"
-  ]
+  ],
+  "gone": "2026-12-26"
  },
  {
   "id": "ID11KS08",
