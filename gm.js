@@ -112,22 +112,28 @@ const buyBtn=it=>{if(bought.has(it.id))return el("div","bought","✓ Купле�
 const card0=window.card;
 window.card=function(it){const c=card0(it);c.querySelector(".b").append(buyBtn(it));return c};
 
+/* видалили або «немає» / «не можна» в трекері — прибираємо й зі знахідок */
+const setS0=window.setS;
+window.setS=function(it,s){setS0(it,s);finds()};
+const dropped=f=>{const it=findItem(f);return!!it&&(it.gone||["deleted","no","photo_no"].includes(it.status))};
 /* знахідка з OLX часто вже є в трекері — тоді показуємо всі її фото, а не одне */
-const findPhotos=f=>{const id=(/-(ID\w+)\.html/.exec(f.url)||[])[1],it=id&&items.find(i=>i.id===id);return it&&it.photos&&it.photos.length?it.photos:[f.photo]};
+const findItem=f=>{const id=(/-(ID\w+)\.html/.exec(f.url)||[])[1];return id&&items.find(i=>i.id===id)};
+const findPhotos=f=>{const it=findItem(f);return it&&it.photos&&it.photos.length?it.photos:[f.photo]};
 /* у Telegram посилання відкриваємо через openLink; Shafa — через go.html, інакше її застосунок на iPhone губить адресу */
 function openOut(e){if(!tg||!tg.openLink)return;e.preventDefault();const u=e.currentTarget.href;tg.openLink(/shafa\.ua/.test(u)?viaGo(u):u)}
 let allF=false,openF=true;
 const fbox=el("details");fbox.id="findsbox";fbox.open=true;fbox.style.cssText="margin:10px 0";fbox.addEventListener("toggle",()=>openF=fbox.open);
 function finds(){const g={};S.filter(s=>s.real).forEach(s=>(g[s.brand+"|"+s.cat]||=[]).push(s));
-  const L=FINDS.map(f=>{const a=g[f.g]||[{brand:f.g.split("|")[0],cat:f.g.split("|")[1],w:0,eur:0}];if(!/^https:/.test(f.url))return null;const c=a[0].cat,w=a[0].w||400,eur=sum(a,x=>x.eur)/a.length;
-    return{...f,sold:a[0].brand,p:eur*R-f.price-(f.src==="Shafa"?0:c==="shoes"?185:110)-(w+150)/1000*11.5*R}}).filter(f=>f&&(!g[f.g]||f.p>=400)).sort((a,b)=>b.p-a.p);
+  const L=FINDS.map(f=>{const a=g[f.g]||[{brand:f.g.split("|")[0],cat:f.g.split("|")[1],w:0,eur:0}];if(!/^https:/.test(f.url)||dropped(f))return null;const c=a[0].cat,w=a[0].w||400,eur=sum(a,x=>x.eur)/a.length;
+    return{...f,sold:a[0].brand,cat:c,w,eur,p:eur*R-f.price-(f.src==="Shafa"?0:c==="shoes"?185:110)-(w+150)/1000*11.5*R}}).filter(f=>f&&(!g[f.g]||f.p>=400)).sort((a,b)=>b.p-a.p);
   const grid=document.getElementById("grid");if(!grid)return;if(!fbox.isConnected)grid.parentNode.insertBefore(fbox,grid);
   fbox.hidden=!L.length;fbox.textContent="";const sm=el("summary",null,"Знахідки за вашими продажами: "+L.length);sm.style.cssText="font-weight:700;padding:8px 0;cursor:pointer";
   const box=el("div","grid");
   (allF?L:L.slice(0,4)).forEach(f=>{const c=el("div","card");c.style.setProperty("--c","var(--st-yes)");
     const ph=el("div","ph",f.sold.charAt(0));if(/^https:/.test(f.photo||""))gallery(ph,findPhotos(f),"f_"+f.url);ph.append(el("span","pill",f.src));
-    const b=el("div","b");b.append(el("div","price",f.price.toLocaleString("uk-UA")+" ₴"),el("div","t",f.title),el("div","tags",f.sold));
-    const pr=g[f.g]?el("div","bought","Можливий прибуток +"+uah(f.p)):el("span");
+    const b=el("div","b"),pe=el("div","price",f.price.toLocaleString("uk-UA")+" ₴");pe.append(el("small",null," ≈ €"+Math.round(f.price/R)));b.append(pe,el("div","t",f.title),el("div","tags",f.sold));
+    const np=f.src==="Shafa"?0:f.cat==="shoes"?185:110;
+    const pr=calcBox({id:"f_"+f.url,title:f.title,price:f.price,category:f.cat},{site:f.src,np,rate:R,w:f.w,...(g[f.g]?{eur:f.eur,src:"середня ваших продажів"}:{})});
     const act=el("div","act"),a=el("a","btn","Відкрити на "+f.src+" ↗");a.href=f.url;a.target="_blank";a.rel="noopener";a.onclick=openOut;a.style.cssText="text-align:center;text-decoration:none;white-space:normal;font-size:13px;font-weight:700";act.append(a);
     b.append(pr,act,buyBtn({id:f.url,title:f.title,price:f.price,photo:f.photo,src:f.src}));c.append(ph,b);box.append(c)});
   fbox.append(sm,box);

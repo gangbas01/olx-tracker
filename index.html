@@ -51,7 +51,7 @@ input,select{font:15px inherit;padding:8px;border-radius:8px;border:1px solid va
 .price{font-weight:800;font-size:16px}
 .tags{font-size:11px;color:var(--muted)}
 .act{display:flex;flex-wrap:wrap;gap:5px;margin-top:auto}
-.act .btn{flex:1 1 auto;min-width:0;white-space:nowrap}
+.act .btn{flex:1 1 auto;min-width:0;white-space:normal}
 .btn{flex:1;border:0;border-radius:8px;padding:8px 6px;font:700 13px inherit;background:var(--accent);color:var(--accent-fg);cursor:pointer}
 .btn.g{background:var(--surface2);color:var(--fg);border:1px solid var(--line)}
 .btn.y{background:var(--st-yes);color:#fff}.btn.n{background:var(--st-no);color:#fff}
@@ -81,7 +81,13 @@ a.lnk{font-size:12px;color:var(--accent);text-decoration:none}
 .calc summary{font-weight:700;cursor:pointer;padding:4px 0}
 .calc table{width:100%;border-collapse:collapse;font-size:12px}
 .calc td{padding:3px 4px;border-bottom:1px solid var(--line)}
-.calc td:last-child{text-align:right;white-space:nowrap}
+.calc td+td{text-align:right;white-space:nowrap}
+.calc td small{display:block;font-size:11px;color:var(--muted);font-weight:400}
+.calc .tot td{font-weight:700}
+.calc summary{list-style:none}.calc summary::-webkit-details-marker{display:none}
+.cp{font-size:12px}.cp b{display:block;font-size:15px;color:var(--st-yes);font-weight:800}.cp.bad b{color:var(--st-no)}
+.cv{font-size:12px;margin-top:2px}.cw{font-size:11px;font-weight:400;color:var(--muted);margin-top:2px}.calc[open] .cw{display:none}
+.price small{font-size:12px;font-weight:600;color:var(--muted)}
 .since{font-size:11px;color:var(--muted)}
 .card[data-s="archive"]{opacity:.75}
 .modes{display:flex;gap:6px;max-width:900px;margin:0 auto;padding:10px 14px 0}
@@ -264,11 +270,6 @@ function priceCalc(it,weightG){
   const bargain=(PRICE_CFG.bargainPct[catOf(it)]??PRICE_CFG.bargainDefaultPct)/100; /* запас на торг: куртки 20%, решта 15% */
   const totalEur=(costEur+shipEur+markup)*(1+bargain);
   return {costEur,shipEur,markup,totalEur}}
-function calcText(it){
-  let w=0;try{w=+localStorage.getItem("w_"+it.id)||0}catch(e){}
-  const weightG=w||PRICE_CFG.defaultG;
-  const c=priceCalc(it,weightG);
-  return "Ціна для Vinted: €"+c.totalEur.toFixed(0)+". Собівартість €"+c.costEur.toFixed(1)+" (OLX + доставка до себе "+PRICE_CFG.npUah+" грн) + доставка в Італію €"+c.shipEur.toFixed(1)+" + запас на торг "+Math.round(((PRICE_CFG.bargainPct[catOf(it)]??PRICE_CFG.bargainDefaultPct))*1)+"% (вага "+(w?"за фото ":"за замовчуванням ")+weightG+" г + "+PRICE_CFG.safetyG+" г запасу) + твоя наценка €"+c.markup}
 /* Опис італійською через Gemini. Ключ зберігається лише в цьому браузері, у коді його немає. */
 async function genDesc(it){
   const key=gemKey();if(!key)throw new Error("немає ключа Gemini у фільтрах");
@@ -308,22 +309,26 @@ async function sharePhotos(it,photos){
     if(!navigator.canShare({files}))throw new Error("files");
     await navigator.share({files,title:it.title||""});
   }catch(e){if(e&&e.name==="AbortError")return;toast("Не вийшло пачкою, зберігайте по одному")}}
-/* Ціна для Vinted: короткий рядок, розгортання — таблиця з розрахунком */
-function calcBox(it){
-  let w=0;try{w=+localStorage.getItem("w_"+it.id)||0}catch(e){}
-  const weightG=w||PRICE_CFG.defaultG;
-  const c=priceCalc(it,weightG);
-  const bp=PRICE_CFG.bargainPct[catOf(it)]??PRICE_CFG.bargainDefaultPct;
-  const E=v=>"€"+v.toFixed(1); /* усе в євро */
-  const d=h("details","calc");
-  d.append(h("summary",null,"Ціна для Vinted: €"+c.totalEur.toFixed(0)));
+/* «Можливий прибуток»: на картці — сума й ціна для Vinted у € і ₴, розгортання — з чого вона складається.
+   Ціна продажу: вписана вами в «Торг», інакше рекомендована (витрати + націнка + запас на торг).
+   o — для «Знахідок» (gm.js): {eur, src, np, rate, w} — середня ціна ваших продажів і їхні доставка та курс. */
+function calcBox(it,o={}){
+  if(!(it.price>0))return h("div","since","Ціни на OLX немає, прибуток не порахувати");
+  const C=PRICE_CFG,w=o.w||wOf(it),wg=w||C.defaultG,rate=o.rate||C.uahPerEur,np=o.np??C.npUah,ct=catOf(it);
+  const sale=o.eur>0?o:saleOf(it),bp=C.bargainPct[ct]??C.bargainDefaultPct;
+  const buy=it.price/rate,npE=np/rate,ship=(wg+C.safetyG)/1000*C.eurPerKg,cost=buy+npE+ship;
+  const low=sale.eur/(1+bp/100),profit=sale.eur-cost,least=low-cost; /* least — якщо віддати весь запас на торг */
+  const sg=v=>v<0?"−":"",E=(v,d=1)=>sg(v)+"€"+Math.abs(v).toFixed(d),U=v=>sg(v)+Math.round(Math.abs(v)*rate).toLocaleString("uk-UA")+" ₴";
+  const plus=v=>v>=0?"+":"",pc=v=>Math.round(v/cost*100)+"%";
+  const d=h("details","calc"),sm=h("summary"),pr=h("div","cp"+(profit<0?" bad":""));
+  pr.append("Можливий прибуток ",h("b",null,plus(profit)+U(profit)+" · "+plus(profit)+E(profit,0)));
+  sm.append(pr,h("div","cv","Ціна для Vinted: "+E(sale.eur,0)+" · "+U(sale.eur)),h("div","cw","▸ як пораховано"));d.append(sm);
   const t=h("table");
-  [["Собівартість (OLX + доставка до себе "+PRICE_CFG.npUah+" грн)",E(c.costEur)],
-   ["Доставка в Італію ("+(w?"оцінка ":"за замовчуванням ")+weightG+" г + "+PRICE_CFG.safetyG+" г)",E(c.shipEur)],
-   ["Твоя наценка",E(c.markup)],
-   ["Запас на торг "+bp+"%","+"+E(c.totalEur-(c.costEur+c.shipEur+c.markup))],
-   ["Разом",E(c.totalEur)]]
-  .forEach(([a,b])=>{const tr=h("tr");tr.append(h("td",null,a),h("td",null,b));t.append(tr)});
+  [["Ціна на "+(o.site||"OLX"),buy],["Доставка до себе",npE],
+   ["Доставка в Італію ("+(w?"":"≈ ")+wg+" + "+C.safetyG+" г)",ship],["Усі витрати",cost,1],
+   ["Націнка "+pc(least)+" від витрат",least],["Запас на торг "+bp+"%",sale.eur-low],
+   ["Ціна для Vinted ("+sale.src+")",sale.eur,1],["Прибуток без торгу, "+pc(profit),profit,1],["Прибуток, якщо скинути до "+E(low,0),least]]
+  .forEach(([a,v,b])=>{const tr=h("tr",b?"tot":"");const m=h("td",null,E(v));m.append(h("small",null,U(v)));tr.append(h("td",null,a),m);t.append(tr)});
   d.append(t);return d}
 const photosOf=it=>(it.photos&&it.photos.length?it.photos:[it.photo]).filter(Boolean);
 function photoPack(it){
@@ -376,7 +381,7 @@ function saleOf(it){let v=0;try{v=+localStorage.getItem("sp_"+it.id)||0}catch(e)
   if(mp)return {eur:mp.eur,src:"ринкова ціна оголошень, не продажів",market:mp};
   return {eur:priceCalc(it,wOf(it)||PRICE_CFG.defaultG).totalEur,src:"рекомендована ціна"}}
 const r50=x=>Math.floor(x/50)*50;
-function torgBox(it){
+function torgBox(it,onPrice){
   const d=h("details","torg"),sm=h("summary"),box=h("div","in");d.append(sm,box);
   const inp=h("input");inp.type="number";inp.inputMode="decimal";inp.placeholder="€";
   const lab=h("label",null,"Продам на Vinted за, €");lab.append(inp);
@@ -396,7 +401,7 @@ function torgBox(it){
       note.append(ns,h("div",null,m.what+": €"+m.eur+(m.lo?" (середня половина €"+m.lo+"–"+m.hi+")":"")+", "+m.n+" оголошень. Джерело: "+m.src.name+", "+m.src.date+". Реальні продажі зазвичай нижчі через торг — впишіть свою ціну, якщо знаєте точніше."));
       out.append(note)}
     if(offer>0){phrase.dataset.t="Добрий день! Ще актуально? Чи можлива ціна "+offer+" грн? Можу оплатити сьогодні.";phrase.textContent="«"+phrase.dataset.t+"»";cp.hidden=false}};
-  inp.onchange=()=>{try{const v=+inp.value;if(v>0)localStorage.setItem("sp_"+it.id,String(v));else localStorage.removeItem("sp_"+it.id)}catch(e){}upd()};
+  inp.onchange=()=>{try{const v=+inp.value;if(v>0)localStorage.setItem("sp_"+it.id,String(v));else localStorage.removeItem("sp_"+it.id)}catch(e){}upd();if(onPrice)onPrice()};
   box.append(lab,out,phrase,cp);upd();return d}
 
 /* План виставлення на день: 1–2 звичайні речі з «Фото можна» на день; дорога пара (Margiela, Balenciaga, Prada)
@@ -476,13 +481,16 @@ function card(it){
   gallery(ph,photosOf(it),it.id);
   const p=h("span","pill",lbl);ph.append(p);el.append(ph);
   const b=h("div","b");
-  b.append(h("div","price",it.price?it.price.toLocaleString("uk-UA")+" ₴":"—"),h("div","t",it.title));
+  const pe=h("div","price",it.price?it.price.toLocaleString("uk-UA")+" ₴":"—");if(it.price)pe.append(h("small",null," ≈ €"+Math.round(it.price/PRICE_CFG.uahPerEur)));
+  b.append(pe,h("div","t",it.title));
   const br=BRANDS.find(x=>x.id===brandOf(it)),ct=CATS.find(x=>x.id===catOf(it)),gd=GENDERS.find(x=>x.id===genOf(it));
   const tg_=[br&&br.name,ct&&ct.name,gd&&gd.name,it.size].filter(Boolean).join(" · ");if(tg_)b.append(h("div","tags",tg_));
   const a=h("a","lnk","Відкрити на OLX ↗");a.href=it.url;a.onclick=e=>{if(tg){e.preventDefault();tg.openLink(it.url)}};a.target="_blank";a.rel="noopener";b.append(a);
   if(s==="new")b.append(shafaBox(it));
   if(grp(it)==="photo")b.append(photoPack(it));
-  if(["new","q1","wait","reply"].includes(s)&&!isArch(it))b.append(calcBox(it),torgBox(it));
+  /* розрахунок — усюди, крім «Немає»; у «Підтвердити фото» він уже є в пакеті */
+  if(!["photo","no"].includes(grp(it))){const cw=h("div"),draw=()=>cw.replaceChildren(calcBox(it));draw();b.append(cw);
+    if(["new","q1","wait","reply"].includes(s)&&!isArch(it))b.append(torgBox(it,draw))}
   if(s==="photo_ok"&&it.listedAt){const x=h("div","since","Виставлено на Vinted "+new Date(it.listedAt).toLocaleDateString("uk-UA")+" ");
     const u=h("button",null,"скасувати");u.type="button";u.style.cssText="border:0;background:none;color:var(--accent);padding:0;font:inherit;text-decoration:underline;cursor:pointer";u.onclick=()=>unlist(it);x.append(u);b.append(x)}
   if(it.sentAt&&(s==="wait"||s==="ask2"||s==="reply"))b.append(h("div","since","Надіслано "+ago(it.sentAt)+" тому"));
@@ -498,7 +506,7 @@ function card(it){
   if(s==="yes"||s==="q2"||s==="ask2")btn("Спитати, чи є в наявності","",()=>setS(it,"q1"));
   if(s==="photo_ok"&&!it.listedAt)btn("Виставлено","y",()=>markListed(it));
   if(s==="no"||s==="photo_no"||s==="photo_ok")btn("↺","g",()=>setS(it,"new"));
-  if(s==="new"||s==="no"||s==="photo_no"||isArch(it))btn("Видалити","d",()=>del(it));
+  if(s==="new"||s==="no"||s==="photo_no"||grp(it)==="photo"||isArch(it))btn("Видалити","d",()=>del(it));
   if(act.children.length)b.append(act);
   el.append(b);return el}
 
@@ -562,6 +570,9 @@ function queueHowto(phone,url){
   document.body.append(m)}
 $("qsend").onclick=sendQueue;
 
+/* «Усі»: без «Підтвердити фото», черги і того, що ви прибрали з «Підтвердити фото» («Не можна») */
+const inAll=i=>grp(i)!=="photo"&&i.status!=="q1"&&i.status!=="photo_no";
+const dateOf=i=>i.created||i.added||"";
 function render(){
   document.body.dataset.f=sf;
   /* Нові оголошення, зняті з OLX або старші за 30 днів, ховаємо самі. З чим ви вже працюєте — лишається. */
@@ -573,7 +584,7 @@ function render(){
   if(off.length){hi.append((showAll?"Показано":"Сховано")+" не за правилами брендів: "+off.length);
     const t=h("button",null,showAll?"сховати":"показати");t.type="button";t.onclick=()=>{showAll=!showAll;render()};hi.append(t)}
   const ch=$("chips");ch.replaceChildren();
-  for(const[k,t,c]of FILT){const n=k==="all"?base.filter(i=>grp(i)!=="photo").length:base.filter(i=>grp(i)===k).length;
+  for(const[k,t,c]of FILT){const n=k==="all"?base.filter(inAll).length:base.filter(i=>grp(i)===k).length;
     const x=h("button","chip");x.type="button";x.setAttribute("aria-pressed",String(sf===k));
     if(c){const d=h("i");d.style.background=c;x.append(d)}x.append(t," ",h("b",null,String(n)));x.onclick=()=>{sf=k;render()};ch.append(x)}
   const bsel=BRANDS.find(b=>b.id===F.brand),vb=$("variants");vb.hidden=!bsel;vb.replaceChildren();
@@ -583,11 +594,13 @@ function render(){
   const act=Object.values(F).filter(v=>v!=="").length;$("fcount").textContent=act?"· "+act:"";
   /* «Усі» не показує оголошення з «Підтвердити фото» — вони лише у своїй вкладці */
   /* У «Усі» вещі в черзі (q1) не показуємо — вони тільки в «Чекаємо» */
-  const list=base.filter(i=>sf==="all"?grp(i)!=="photo"&&i.status!=="q1":grp(i)===sf);
+  const list=base.filter(i=>sf==="all"?inAll(i):grp(i)===sf);
   /* Сверху — вещи з найбільшою вигодою: расчётная цена Vinted (€) минус цена OLX (€, курс НБУ 49,25 грн/€). */
   const profit=it=>{let w=0;try{w=+localStorage.getItem("w_"+it.id)||0}catch(e){}
     return priceCalc(it,w||PRICE_CFG.defaultG).totalEur-(it.price||0)/PRICE_CFG.uahPerEur};
-  list.sort((a,b)=>profit(b)-profit(a));
+  /* «Підтвердити фото» — за датою оголошення: найновіші зверху */
+  if(sf==="photo")list.sort((a,b)=>dateOf(b).localeCompare(dateOf(a))||(b.added||"").localeCompare(a.added||""));
+  else list.sort((a,b)=>profit(b)-profit(a));
   if(sf==="all"||sf==="photo_ok")renderPlan();else $("plan").hidden=true;
   const g=$("grid");g.replaceChildren();
   if(!list.length)g.append(h("div","empty","Нічого не знайдено."));else list.forEach(it=>g.append(card(it)));
