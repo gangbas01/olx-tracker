@@ -19,7 +19,7 @@
   const vq=el("div","queue");vq.id="vqueue";vq.hidden=true;vq.append(el("span",null,""));document.body.append(vq);
 
   function mode(v){bO.classList.toggle("on",!v);bV.classList.toggle("on",v);wrap.hidden=v;vwrap.hidden=!v;
-    const oq=$("queue");if(v){oq.dataset.was=oq.hidden;oq.hidden=true}else if(oq.dataset.was!=null){oq.hidden=oq.dataset.was==="true"}
+    if(typeof render==="function")render();
     if(v&&!loaded)load();else vrender()}
   bO.onclick=()=>mode(false);bV.onclick=()=>mode(true);
   $("vsort").onchange=e=>{vsort=e.target.value;vrender()};
