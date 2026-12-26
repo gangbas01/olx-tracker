@@ -149,7 +149,7 @@
   let modes=document.querySelector(".modes");
   const wrap=document.querySelector(".wrap");
   if(!modes){modes=el("div","modes");wrap.parentNode.insertBefore(modes,wrap)}
-  const bM=el("button","mode","Гроші");bM.type="button";modes.append(bM);
+  const bM=el("button","mode","Облік");bM.type="button";modes.append(bM);
   const mwrap=el("div","wrap");mwrap.id="money";mwrap.hidden=true;wrap.parentNode.insertBefore(mwrap,wrap.nextSibling);
   const sheet=el("div","msheet");sheet.hidden=true;document.body.append(sheet);
   const others=[...modes.querySelectorAll("button.mode")].filter(b=>b!==bM);
@@ -161,7 +161,7 @@
     wrap.hidden=true;const vw=$("vinted");if(vw)vw.hidden=true;
     if(oq)oq.hidden=true;if(vq)vq.hidden=true;
     others.forEach(b=>b.classList.remove("on"));bM.classList.add("on");
-    mwrap.hidden=false;if(!loaded)load();else render();
+    mwrap.hidden=false;if(!loaded||window.gmDirty){window.gmDirty=false;load()}else render();
   }
   bM.onclick=enter;
   /* відкрити одразу «Гроші»: ?tab=money (кнопка в чаті бота) або t.me/<бот>?startapp=money */
