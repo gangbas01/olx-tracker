@@ -132,14 +132,14 @@ function olxPriceUah(o){const v=((o.params||[]).find(p=>p.key==="price")||{}).va
 const goneOk=(gone,checked)=>!(checked>=30&&gone>checked*0.7);
 /* Ціни: курс, доставка, наценка. Спільні для міні-застосунку (ціна для Vinted, калькулятор торгу) і збирача (сповіщення про вигідні знахідки).
    Усе рахується в євро. Курс НБУ на 2.12.2026: €1 = 49,25 грн. npUah — середня доставка Новою поштою до себе на одну річ. */
-const PRICE_CFG={uahPerEur:49.25,npUah:220,bargainPct:{jacket:20},bargainDefaultPct:15,eurPerKg:11.5,safetyG:150,defaultG:400,defaultMarkup:10,
-  markupEur:{jacket:15,tshirt:7,sweater:10,jeans:8,shoes:15}};
+const PRICE_CFG={uahPerEur:49.25,npUah:220,bargainPct:{jacket:20},bargainDefaultPct:15,eurPerKg:11.5,safetyG:150,defaultG:400,
+  markupPct:40}; /* націнка, % від усіх витрат (покупка + обидві доставки) */
 /* Скільки можна заплатити на OLX (₴), щоб при продажу на Vinted за saleEur лишилась ваша наценка.
-   Обернений розрахунок до ціни для Vinted: (собівартість + доставка + наценка) × (1 + запас на торг). */
+   Обернений розрахунок до ціни для Vinted: (собівартість + доставка) × (1 + націнка) × (1 + запас на торг). */
 function maxBuyUah(saleEur,cat,weightG){const c=PRICE_CFG;
   const bargain=(c.bargainPct[cat]??c.bargainDefaultPct)/100;
-  const shipEur=(((weightG||c.defaultG)+c.safetyG)/1000)*c.eurPerKg,markup=c.markupEur[cat]??c.defaultMarkup;
-  return Math.floor((saleEur/(1+bargain)-shipEur-markup)*c.uahPerEur-c.npUah)}
+  const shipEur=(((weightG||c.defaultG)+c.safetyG)/1000)*c.eurPerKg;
+  return Math.floor((saleEur/(1+bargain)/(1+c.markupPct/100)-shipEur)*c.uahPerEur-c.npUah)}
 /* Очікуваний заробіток (€): продаж за saleEur мінус покупка, доставка до себе і в Італію. Без запасу на торг. */
 function profitEur(priceUah,saleEur,weightG){const c=PRICE_CFG;
   const costEur=(priceUah+c.npUah)/c.uahPerEur,shipEur=(((weightG||c.defaultG)+c.safetyG)/1000)*c.eurPerKg;

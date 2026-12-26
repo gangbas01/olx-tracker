@@ -261,12 +261,12 @@ async function fetchT(url,opts,ms){const c=new AbortController();const t=setTime
   try{return await fetch(url,{...opts,signal:c.signal})}finally{clearTimeout(t)}}
 async function imgB64(url){try{const r=await fetchT(url,{mode:"cors"},15000);if(!r.ok)return null;const b=await r.blob();if(b.size>4e6)return null;
   return await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result).split(",")[1]);fr.readAsDataURL(b)})}catch(e){return null}}
-/* Розрахунок ціни для Vinted: собівартість (OLX, грн → $) + доставка (вага × $/кг, з запасом) + фіксована наценка на категорію. Курси і суми можна змінити тут. */
+/* Розрахунок ціни для Vinted: собівартість (OLX, грн → $) + доставка (вага × $/кг, з запасом) + націнка % від витрат. Курси і суми можна змінити тут. */
 /* PRICE_CFG (курс, доставка, наценка) — у rules.js, спільний зі збирачем. */
 function priceCalc(it,weightG){
   const costEur=((it.price||0)+PRICE_CFG.npUah)/PRICE_CFG.uahPerEur;
   const shipEur=((weightG+PRICE_CFG.safetyG)/1000)*PRICE_CFG.eurPerKg;
-  const markup=PRICE_CFG.markupEur[catOf(it)]??PRICE_CFG.defaultMarkup;
+  const markup=(costEur+shipEur)*PRICE_CFG.markupPct/100;
   const bargain=(PRICE_CFG.bargainPct[catOf(it)]??PRICE_CFG.bargainDefaultPct)/100; /* запас на торг: куртки 20%, решта 15% */
   const totalEur=(costEur+shipEur+markup)*(1+bargain);
   return {costEur,shipEur,markup,totalEur}}
